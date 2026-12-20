@@ -24,12 +24,13 @@ app.get('/api/health', (req, res) => res.json({ success: true, name: 'Bati Hospi
 app.use('/api/auth', authRoutes);
 app.use('/api', apiRoutes);
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const clientDist = path.join(projectRoot, 'client', 'dist');
-if (fs.existsSync(clientDist)) {
-  app.use(express.static(clientDist));
+const publicDir = path.join(projectRoot, 'public');
+
+if (fs.existsSync(publicDir)) {
+  app.use(express.static(publicDir));
   app.get('*', (req, res, next) => {
     if (req.path.startsWith('/api/')) return next();
-    res.sendFile(path.join(clientDist, 'index.html'));
+    res.sendFile(path.join(publicDir, 'index.html'));
   });
 }
 app.use(notFound);
