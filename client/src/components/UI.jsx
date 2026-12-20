@@ -1,0 +1,53 @@
+import React from 'react';
+
+export function Panel({ title, actions, children, className = '' }) {
+  return <section className={`panel ${className}`}>
+    {(title || actions) && <div className="panel-heading"><h2>{title}</h2><div>{actions}</div></div>}
+    {children}
+  </section>;
+}
+
+export function Field({ label, children, hint, className = '' }) {
+  return <label className={`field ${className}`}>
+    <span>{label}</span>
+    {children}
+    {hint && <small>{hint}</small>}
+  </label>;
+}
+
+export function Button({ children, variant = 'primary', className = '', ...props }) {
+  return <button className={`button ${variant} ${className}`} {...props}>{children}</button>;
+}
+
+export function Notice({ type = 'info', children, onClose }) {
+  if (!children) return null;
+  return <div className={`notice ${type}`} role="status"><span>{children}</span>{onClose && <button className="notice-close" onClick={onClose} aria-label="Close">×</button>}</div>;
+}
+
+export function StatCard({ label, value, hint }) {
+  return <div className="stat-card"><span>{label}</span><strong>{value ?? '—'}</strong>{hint && <small>{hint}</small>}</div>;
+}
+
+export function DataTable({ columns, rows, empty = 'No records found.' }) {
+  if (!rows?.length) return <div className="empty-state">{empty}</div>;
+  return <div className="table-scroll"><table><thead><tr>{columns.map((col) => <th key={col.key}>{col.label}</th>)}</tr></thead>
+    <tbody>{rows.map((row, index) => <tr key={row.id || row._id || row.recordId || index}>
+      {columns.map((col) => <td key={col.key}>{col.render ? col.render(row) : (row[col.key] ?? '')}</td>)}
+    </tr>)}</tbody></table></div>;
+}
+
+export function Modal({ title, children, onClose, footer }) {
+  return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose?.()}>
+    <div className="modal" role="dialog" aria-modal="true"><div className="modal-title"><h2>{title}</h2><button className="icon-button" onClick={onClose} aria-label="Close">×</button></div>
+      <div className="modal-body">{children}</div>{footer && <div className="modal-footer">{footer}</div>}
+    </div>
+  </div>;
+}
+
+export function StatusPill({ status }) {
+  const state = String(status || '').toUpperCase();
+  const label = state === 'SUBMITTED' ? 'PENDING' : state;
+  return <span className={`status-pill ${state.toLowerCase()}`}>{label || '—'}</span>;
+}
+
+export function Loading({ label = 'Loading…' }) { return <div className="loading">{label}</div>; }

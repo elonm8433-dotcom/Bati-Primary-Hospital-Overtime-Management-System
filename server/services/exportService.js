@@ -1,0 +1,323 @@
+import ExcelJS from 'exceljs';
+import PDFDocument from 'pdfkit';
+import fs from 'node:fs';
+import path from 'node:path';
+import { getPrintReportSections, getAllEmployeePaymentRows } from './reportService.js';
+import { ETHIOPIAN_MONTHS } from '../../shared/constants/overtime.js';
+import AppError from '../utils/AppError.js';
+
+const PRINT_HEADERS = [
+  'No', 'Employee Name', 'Salary', 'Normal Night 3h', 'Normal Night 4h', 'Normal Night 8h',
+  'Weekend Day Hours', 'Weekend Night Hours', 'Holiday Day Hours', 'Holiday Night Hours',
+  'Actual Hours', 'Weighted Hours', 'Hourly Rate', 'On-call Weighted Hours', 'Total Payment', 'Sign', 'Remark'
+];
+const AMHARIC_TITLE = (year) => `የባቲ መጀመሪያ ደረጃ ሆስፒታል የትርፍ ሰዓት ማስተላለፊያ ቅጽ(${year})`;
+const money = (value) => Number(value || 0);
+
+function setPrintOptions(worksheet, lastRow) {
+  worksheet.pageSetup = {
+    paperSize: 9,
+    orientation: 'landscape',
+    fitToPage: true,
+    fitToWidth: 1,
+    fitToHeight: 0,
+    margins: { left: 0.25, right: 0.25, top: 0.4, bottom: 0.4, header: 0.15, footer: 0.15 }
+  };
+  worksheet.views = [];
+  worksheet.properties = { defaultRowHeight: 20 };
+  worksheet.pageSetup.printArea = `A1:Q${Math.max(1, lastRow)}`;
+  worksheet.pageSetup.horizontalCentered = true;
+  worksheet.pageSetup.showGridLines = false;
+}
+
+function applyTableBorder(row) {
+  row.eachCell((cell) => {
+    cell.border = {
+      top: { style: 'thin', color: { argb: 'FF64748B' } },
+      left: { style: 'thin', color: { argb: 'FF64748B' } },
+      bottom: { style: 'thin', color: { argb: 'FF64748B' } },
+      right: { style: 'thin', color: { argb: 'FF64748B' } }
+    };
+    cell.alignment = { vertical: 'middle', wrapText: true, horizontal: 'center' };
+  });
+}
+
+function employeePrintRow(employee, index) {
+  const x = employee.inputs;
+  return [
+    index + 1, employee.employeeName, money(employee.salary),
+    money(x.NormalNight * 3), money(x.NormalNight * 4), money(x.NormalNight * 8),
+    money(x.WeekendDay * 9), money(x.WeekendNight * 15), money(x.HolidayDay * 9), money(x.HolidayNight * 15),
+    money(employee.actualHours), money(employee.weightedHours), money(employee.hourlyRate),
+    money(employee.onCallWeightedHours), money(employee.totalPayment), '', ''
+  ];
+}
+
+function departmentTotals(employees) {
+  return employees.reduce((a, e) => {
+    const x = e.inputs;
+    a[0] += x.NormalNight * 3; a[1] += x.NormalNight * 4; a[2] += x.NormalNight * 8;
+    a[3] += x.WeekendDay * 9; a[4] += x.WeekendNight * 15;
+    a[5] += x.HolidayDay * 9; a[6] += x.HolidayNight * 15;
+    a[7] += e.actualHours; a[8] += e.weightedHours;
+    a[9] += e.onCallWeightedHours; a[10] += e.totalPayment;
+    return a;
+  }, Array(11).fill(0));
+}
+
+function appendSignatureBlocks(worksheet, rowNumber) {
+  const blocks = [
+    { start: 1, end: 4, label: 'ያረጋገጠው ኬዝ ቲም' },
+    { start: 5, end: 8, label: 'SBFR ቲም' },
+    { start: 9, end: 12, label: 'ያጸደቀው የፈውስ ህክምና የስራ ሂደት' },
+    { start: 13, end: 17, label: 'ስራ አስኪያጅ' }
+  ];
+  for (const block of blocks) {
+    worksheet.mergeCells(rowNumber, block.start, rowNumber, block.end);
+    const title = worksheet.getCell(rowNumber, block.start);
+    title.value = block.label;
+    title.font = { bold: true, size: 10 };
+    title.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+    title.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
+    worksheet.mergeCells(rowNumber + 1, block.start, rowNumber + 1, block.end);
+    worksheet.getCell(rowNumber + 1, block.start).value = 'ስም __________________________';
+    worksheet.mergeCells(rowNumber + 2, block.start, rowNumber + 2, block.end);
+    worksheet.getCell(rowNumber + 2, block.start).value = 'ፊርማ ________________________';
+    for (let r = rowNumber; r <= rowNumber + 2; r += 1) {
+      for (let c = block.start; c <= block.end; c += 1) {
+        worksheet.getCell(r, c).border = {
+          top: { style: 'thin', color: { argb: 'FF94A3B8' } },
+          bottom: { style: 'thin', color: { argb: 'FF94A3B8' } },
+          left: { style: c === block.start ? 'thin' : undefined, color: { argb: 'FF94A3B8' } },
+          right: { style: c === block.end ? 'thin' : undefined, color: { argb: 'FF94A3B8' } }
+        };
+      }
+    }
+  }
+  worksheet.getRow(rowNumber).height = 24;
+  worksheet.getRow(rowNumber + 1).height = 22;
+  worksheet.getRow(rowNumber + 2).height = 22;
+  return rowNumber + 4;
+}
+
+export async function createPrintReportWorkbook(year, month, departmentId = '') {
+  const sections = await getPrintReportSections(year, month, departmentId);
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = 'Bati Primary Hospital';
+  workbook.subject = `Approved overtime report ${year}/${month}`;
+  workbook.created = new Date();
+  const worksheet = workbook.addWorksheet('PrintReport', { properties: { defaultRowHeight: 20 } });
+  worksheet.columns = [
+    { width: 5 }, { width: 22 }, { width: 11 }, { width: 8 }, { width: 8 }, { width: 8 },
+    { width: 9 }, { width: 9 }, { width: 9 }, { width: 9 }, { width: 9 }, { width: 10 },
+    { width: 10 }, { width: 10 }, { width: 11 }, { width: 12 }, { width: 12 }
+  ];
+  worksheet.mergeCells(1, 1, 1, 17);
+  worksheet.getCell('A1').value = AMHARIC_TITLE(year);
+  worksheet.getCell('A1').font = { name: 'Arial', size: 16, bold: true, color: { argb: 'FFFFFFFF' } };
+  worksheet.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle' };
+  worksheet.getCell('A1').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF17365D' } };
+  worksheet.getRow(1).height = 34;
+  worksheet.getCell('A2').value = `ወር: ${ETHIOPIAN_MONTHS[Number(month) - 1]} (${year}/${month})`;
+  worksheet.getCell('A2').font = { bold: true, size: 11 };
+  let row = 4;
+
+  for (const section of sections) {
+    worksheet.mergeCells(row, 1, row, 17);
+    const heading = worksheet.getCell(row, 1);
+    heading.value = `${AMHARIC_TITLE(year)} — ${section.department.name} — ${ETHIOPIAN_MONTHS[Number(month) - 1]}`;
+    heading.font = { bold: true, size: 13, color: { argb: 'FFFFFFFF' } };
+    heading.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+    heading.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF17365D' } };
+    worksheet.getRow(row).height = 30;
+    row += 1;
+
+    const header = worksheet.addRow(PRINT_HEADERS.map((h) => h.replace(/\s+/g, '\n')));
+    header.height = 62;
+    header.eachCell((cell) => {
+      cell.font = { bold: true, size: 9 };
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDBEAFE' } };
+      cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+    });
+    applyTableBorder(header);
+
+    section.employees.forEach((employee, index) => {
+      const dataRow = worksheet.addRow(employeePrintRow(employee, index));
+      dataRow.height = 22;
+      applyTableBorder(dataRow);
+      for (let c = 3; c <= 15; c += 1) dataRow.getCell(c).numFmt = '#,##0.00';
+      dataRow.getCell(1).numFmt = '0';
+    });
+
+    const total = departmentTotals(section.employees);
+    const totalRow = worksheet.addRow(['', 'DEPARTMENT TOTAL', '', ...total.slice(0, 7), total[7], total[8], '', total[9], total[10], '', '']);
+    totalRow.font = { bold: true };
+    totalRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
+    totalRow.height = 23;
+    applyTableBorder(totalRow);
+    for (let c = 4; c <= 15; c += 1) totalRow.getCell(c).numFmt = '#,##0.00';
+    row = worksheet.lastRow.number + 2;
+    row = appendSignatureBlocks(worksheet, row);
+    row += 1;
+  }
+
+  if (!sections.length) {
+    worksheet.mergeCells(row, 1, row, 17);
+    worksheet.getCell(row, 1).value = 'No approved monthly report rows for the selected month.';
+    worksheet.getCell(row, 1).font = { italic: true, color: { argb: 'FF64748B' } };
+    row += 1;
+  }
+  setPrintOptions(worksheet, row);
+  return workbook;
+}
+
+export async function createMonthlyReportXlsx(year, month, departmentId = '') {
+  const workbook = await createPrintReportWorkbook(Number(year), Number(month), departmentId);
+  return Buffer.from(await workbook.xlsx.writeBuffer());
+}
+
+export async function createDepartmentTemplateXlsx(department, employees, year, month, admin = false) {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('Overtime Entry');
+  if (admin) {
+    const headers = ['No', 'Employee ID', 'Employee Name', 'Monthly Salary', 'NormalNight', 'WeekendDay', 'WeekendNight', 'HolidayDay', 'HolidayNight', 'NormalNightOnCall', 'WeekendDayOnCall', 'WeekendNightOnCall', 'HolidayDayOnCall', 'HolidayNightOnCall'];
+    sheet.addRow(headers);
+    employees.forEach((e, index) => sheet.addRow([index + 1, String(e._id), e.fullName, e.monthlySalary, ...Array(10).fill(0)]));
+    sheet.columns = [{ width: 7 }, { width: 22 }, { width: 30 }, { width: 16 }, ...Array(10).fill({ width: 17 })];
+  } else {
+    const onCall = department.workMode !== 'DUTY';
+    const keys = ['NormalNight', 'WeekendDay', 'WeekendNight', 'HolidayDay', 'HolidayNight', ...(onCall ? ['NormalNightOnCall', 'WeekendDayOnCall', 'WeekendNightOnCall', 'HolidayDayOnCall', 'HolidayNightOnCall'] : [])];
+    sheet.addRow(['BATI HOSPITAL OVERTIME ENTRY TEMPLATE']);
+    sheet.addRow([`Department: ${department.name}`]);
+    sheet.addRow([`Period: ${year}/${month} E.C.`]);
+    sheet.addRow(['IMPORTANT: Do not edit Employee Name, Monthly Salary or Employee ID. Contact the administrator if name or salary has changed. Enter day counts only in the overtime columns.']);
+    sheet.addRow([]);
+    sheet.addRow(['No', 'Employee Name', 'Monthly Salary', 'Employee ID', ...keys]);
+    employees.forEach((e, index) => sheet.addRow([index + 1, e.fullName, e.monthlySalary, String(e._id), ...keys.map(() => 0)]));
+    sheet.columns = [{ width: 7 }, { width: 30 }, { width: 18 }, { width: 20, hidden: true }, ...keys.map(() => ({ width: 18 }))];
+    sheet.autoFilter = { from: { row: 6, column: 1 }, to: { row: 6 + employees.length, column: 4 + keys.length } };
+    sheet.views = [{ state: 'frozen', xSplit: 4, ySplit: 6 }];
+    sheet.getCell('A1').font = { bold: true, size: 15 };
+    sheet.getCell('A4').font = { italic: true, color: { argb: 'FF9A3412' } };
+    sheet.mergeCells(1, 1, 1, 4 + keys.length);
+    sheet.mergeCells(2, 1, 2, 4 + keys.length);
+    sheet.mergeCells(3, 1, 3, 4 + keys.length);
+    sheet.mergeCells(4, 1, 4, 4 + keys.length);
+    const header = sheet.getRow(6);
+    header.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    header.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF17365D' } };
+    header.alignment = { wrapText: true, horizontal: 'center', vertical: 'middle' };
+    header.height = 48;
+  }
+  sheet.eachRow((row, rowNumber) => {
+    if (admin && rowNumber === 1) {
+      row.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+      row.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF17365D' } };
+    }
+    if (rowNumber > (admin ? 1 : 6)) row.eachCell((cell) => { cell.alignment = { vertical: 'middle', wrapText: true }; });
+  });
+  return Buffer.from(await workbook.xlsx.writeBuffer());
+}
+
+export async function createAllEmployeePaymentXlsx(year, month) {
+  const rows = await getAllEmployeePaymentRows(year, month);
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('All Employee Payment');
+  const headers = ['No', 'Employee Name', 'Department', 'Salary', 'Normal Night', 'Weighted Weekend Day', 'Weighted Weekend Night', 'Weighted Holiday Day', 'Weighted Holiday Night', 'Weighted On-call', 'Hourly Payment', 'Total Payment', 'Total Worked Hours', 'Approval Status'];
+  sheet.addRow(headers);
+  for (const row of rows) sheet.addRow(row);
+  sheet.columns = [{ width: 7 }, { width: 28 }, { width: 24 }, ...Array(10).fill({ width: 18 }), { width: 18 }];
+  const header = sheet.getRow(1);
+  header.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+  header.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF17365D' } };
+  header.height = 42;
+  header.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+  sheet.views = [{ state: 'frozen', ySplit: 1 }];
+  sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: Math.max(1, rows.length + 1), column: 14 } };
+  sheet.eachRow((row, index) => {
+    row.eachCell((cell) => { cell.border = { bottom: { style: 'thin', color: { argb: 'FFDCE2EA' } } }; cell.alignment = { vertical: 'middle', wrapText: true }; });
+    if (index > 1 && String(row.getCell(2).value) === 'DEPARTMENT TOTAL') row.font = { bold: true };
+    if (index > 1) for (let c = 4; c <= 13; c += 1) row.getCell(c).numFmt = '#,##0.00';
+    if (index > 1 && row.getCell(2).value !== 'DEPARTMENT TOTAL') { const statusCell = row.getCell(14); statusCell.font = { bold: true, color: { argb: statusCell.value === 'APPROVED' ? 'FF11643D' : statusCell.value === 'REJECTED' ? 'FFA21B13' : 'FF8A4B00' } }; }
+  });
+  sheet.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+  return Buffer.from(await workbook.xlsx.writeBuffer());
+}
+
+function findPdfFont() {
+  const candidates = [
+    process.env.PDF_FONT_PATH,
+    'C:\\Windows\\Fonts\\nyala.ttf',
+    'C:\\Windows\\Fonts\\ebrima.ttf',
+    'C:\\Windows\\Fonts\\NotoSansEthiopic-Regular.ttf',
+    'C:\\Windows\\Fonts\\NotoSansEthiopic.ttf',
+    '/usr/share/fonts/truetype/noto/NotoSansEthiopic-Regular.ttf',
+    '/usr/share/fonts/truetype/noto/NotoSansEthiopic.ttf'
+  ].filter(Boolean);
+  return candidates.find((candidate) => fs.existsSync(candidate)) || null;
+}
+
+export async function createDepartmentApprovedPdf(year, month, departmentId) {
+  const sections = await getPrintReportSections(year, month, departmentId);
+  const chunks = [];
+  const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 15, bufferPages: true, autoFirstPage: true });
+  const fontPath = findPdfFont();
+  if (!fontPath) throw new AppError('An Ethiopic font is required to generate the Amharic PDF correctly. Set PDF_FONT_PATH in server/.env to a font such as C:/Windows/Fonts/nyala.ttf or C:/Windows/Fonts/ebrima.ttf.', 500);
+  doc.font(fontPath);
+  doc.on('data', (chunk) => chunks.push(chunk));
+  const pageWidth = doc.page.width - 30;
+  const widths = [24, 100, 48, 35, 35, 35, 42, 42, 42, 42, 46, 46, 46, 48, 54, 46, 46];
+  const totalWidth = widths.reduce((a, b) => a + b, 0);
+  const scale = pageWidth / totalWidth;
+  const colWidths = widths.map((x) => x * scale);
+  let y = 20;
+  const drawText = (text, x, top, width, height, options = {}) => {
+    doc.fontSize(options.size || 7).fillColor(options.color || '#111827').text(String(text ?? ''), x + 2, top + 2, { width: width - 4, height: height - 4, align: options.align || 'center', valign: 'center', ellipsis: true, lineBreak: true });
+  };
+  const drawCell = (text, col, top, height, options = {}) => {
+    const x = 15 + colWidths.slice(0, col).reduce((a, b) => a + b, 0);
+    doc.save().lineWidth(0.4).strokeColor('#64748B').rect(x, top, colWidths[col], height).stroke().restore();
+    drawText(text, x, top, colWidths[col], height, options);
+  };
+  doc.fontSize(14).fillColor('#17365D').text(AMHARIC_TITLE(year), 20, y, { width: pageWidth, align: 'center' });
+  y += 24;
+  doc.fontSize(9).fillColor('#111827').text(`Ethiopian ${year}/${month} — ${ETHIOPIAN_MONTHS[month - 1]}`, 20, y, { width: pageWidth, align: 'center' });
+  y += 25;
+  for (const section of sections) {
+    if (y > 480) { doc.addPage(); doc.font(fontPath); y = 20; }
+    doc.save().fillColor('#17365D').rect(15, y, pageWidth, 21).fill().restore();
+    drawText(`${AMHARIC_TITLE(year)} — ${section.department.name} — ${ETHIOPIAN_MONTHS[month - 1]}`, 15, y, pageWidth, 21, { size: 10, color: '#FFFFFF' });
+    y += 21;
+    const headers = PRINT_HEADERS.map((h) => h.replace(/\s+/g, '\n'));
+    headers.forEach((h, col) => drawCell(h, col, y, 34, { size: 5.5 }));
+    y += 34;
+    section.employees.forEach((employee, index) => {
+      if (y > 500) { doc.addPage(); doc.font(fontPath); y = 20; }
+      const row = employeePrintRow(employee, index);
+      row.forEach((value, col) => drawCell(value, col, y, 20, { size: 6.5, align: col === 1 ? 'left' : 'center' }));
+      y += 20;
+    });
+    const totals = departmentTotals(section.employees);
+    const totalRow = ['', 'DEPARTMENT TOTAL', '', ...totals.slice(0, 7), totals[7], totals[8], '', totals[9], totals[10], '', ''];
+    totalRow.forEach((value, col) => drawCell(value, col, y, 21, { size: 6.5 }));
+    y += 25;
+    const blocks = [
+      [0, 4, 'ያረጋገጠው ኬዝ ቲም'], [4, 8, 'SBFR ቲም'],
+      [8, 12, 'ያጸደቀው የፈውስ ህክምና የስራ ሂደት'], [12, 17, 'ስራ አስኪያጅ']
+    ];
+    for (const [start, end, title] of blocks) {
+      const x = 15 + colWidths.slice(0, start).reduce((a, b) => a + b, 0);
+      const width = colWidths.slice(start, end).reduce((a, b) => a + b, 0);
+      doc.save().lineWidth(0.5).strokeColor('#94A3B8').rect(x, y, width, 58).stroke().restore();
+      drawText(title, x, y, width, 20, { size: 7 });
+      drawText('ስም ______________________', x, y + 19, width, 18, { size: 6, align: 'left' });
+      drawText('ፊርማ ____________________', x, y + 38, width, 18, { size: 6, align: 'left' });
+    }
+    y += 78;
+  }
+  if (!sections.length) doc.fontSize(10).fillColor('#64748B').text('No approved monthly report rows for the selected month.', 20, y + 15);
+  const finished = new Promise((resolve, reject) => { doc.once('end', resolve); doc.once('error', reject); });
+  doc.end();
+  await finished;
+  return Buffer.concat(chunks);
+}
