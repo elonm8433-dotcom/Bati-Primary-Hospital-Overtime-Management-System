@@ -6,3 +6,6 @@ server/.env
 .DS_Store
 Thumbs.db
 bati-legacy-migration-report.json
+
+# Generated frontend build files
+/public/
