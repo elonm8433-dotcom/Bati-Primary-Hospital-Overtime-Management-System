@@ -100,7 +100,14 @@ export async function importOvertimeWorkbook({ user, buffer, year, month, depart
     prepared.push({ employee, old, inputs, calculation, submissionCount });
   }
 
-  if (errors.length) throw new AppError(`The Excel file contains invalid rows. Correct these issues and upload again:\n${errors.join('\n')}`, 422, errors);
+  if (errors.length) {
+    const allIssues = [...errors, ...approvedRejected];
+    throw new AppError(
+      `The Excel file was rejected because some rows need attention. Correct the invalid rows and upload again.\n${allIssues.join('\n')}`,
+      422,
+      allIssues
+    );
+  }
   if (!prepared.length && !approvedRejected.length) throw new AppError('No valid employee overtime rows were found.');
 
   const proposedIds = new Set(prepared.map((item) => String(item.employee._id)));

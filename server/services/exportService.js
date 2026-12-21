@@ -245,34 +245,78 @@ export async function createAllEmployeePaymentXlsx(year, month) {
   return Buffer.from(await workbook.xlsx.writeBuffer());
 }
 
-function findPdfFont() {
+function findPdfFonts() {
   const serviceDirectory = path.dirname(fileURLToPath(import.meta.url));
   const serverDirectory = path.resolve(serviceDirectory, '..');
-  const configuredFont = process.env.PDF_FONT_PATH
-    ? (path.isAbsolute(process.env.PDF_FONT_PATH) ? process.env.PDF_FONT_PATH : path.resolve(serverDirectory, process.env.PDF_FONT_PATH))
+  const resolveConfigured = (value) => value
+    ? (path.isAbsolute(value) ? value : path.resolve(serverDirectory, value))
     : null;
-  const candidates = [
-    configuredFont,
+  const ethiopicCandidates = [
+    resolveConfigured(process.env.PDF_FONT_PATH),
     path.join(serverDirectory, 'fonts', 'NotoSansEthiopic-Regular.ttf'),
     path.resolve(process.cwd(), 'server', 'fonts', 'NotoSansEthiopic-Regular.ttf'),
-    path.resolve(process.cwd(), 'fonts', 'NotoSansEthiopic-Regular.ttf'),
     'C:\\Windows\\Fonts\\nyala.ttf',
-    'C:\\Windows\\Fonts\\ebrima.ttf',
-    'C:\\Windows\\Fonts\\NotoSansEthiopic-Regular.ttf',
-    'C:\\Windows\\Fonts\\NotoSansEthiopic.ttf',
-    '/usr/share/fonts/truetype/noto/NotoSansEthiopic-Regular.ttf',
-    '/usr/share/fonts/truetype/noto/NotoSansEthiopic.ttf'
+    'C:\\Windows\\Fonts\\ebrima.ttf'
   ].filter(Boolean);
-  return candidates.find((candidate) => fs.existsSync(candidate)) || null;
+  const latinCandidates = [
+    path.join(serverDirectory, 'fonts', 'DejaVuSans.ttf'),
+    path.resolve(process.cwd(), 'server', 'fonts', 'DejaVuSans.ttf'),
+    '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
+    'C:\\Windows\\Fonts\\arial.ttf'
+  ];
+  const latinBoldCandidates = [
+    path.join(serverDirectory, 'fonts', 'DejaVuSans-Bold.ttf'),
+    path.resolve(process.cwd(), 'server', 'fonts', 'DejaVuSans-Bold.ttf'),
+    '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',
+    'C:\\Windows\\Fonts\\arialbd.ttf'
+  ];
+  return {
+    ethiopic: ethiopicCandidates.find((candidate) => fs.existsSync(candidate)) || null,
+    latin: latinCandidates.find((candidate) => fs.existsSync(candidate)) || null,
+    latinBold: latinBoldCandidates.find((candidate) => fs.existsSync(candidate)) || null
+  };
+}
+
+function drawMixedScriptText(doc, value, x, top, width, height, options, fonts) {
+  const text = String(value ?? '');
+  const size = options.size || 7;
+  const color = options.color || '#111827';
+  const align = options.align || 'center';
+  const lines = text.split('\n');
+  const lineHeight = Math.min(size + 2, Math.max(7, (height - 3) / Math.max(1, lines.length)));
+  const totalHeight = lineHeight * lines.length;
+  const startY = top + Math.max(1, (height - totalHeight) / 2);
+
+  lines.forEach((line, lineIndex) => {
+    const runs = line.match(/[\u1200-\u137F]+|[^\u1200-\u137F]+/g) || [''];
+    const measured = runs.map((run) => {
+      const isEthiopic = /[\u1200-\u137F]/.test(run);
+      const font = isEthiopic ? 'Ethiopic' : (options.bold ? 'LatinBold' : 'Latin');
+      doc.font(font).fontSize(size);
+      return { run, font, width: doc.widthOfString(run) };
+    });
+    const lineWidth = measured.reduce((sum, item) => sum + item.width, 0);
+    let cursorX = align === 'left' ? x + 2 : x + Math.max(2, (width - lineWidth) / 2);
+    const y = startY + lineIndex * lineHeight;
+    for (const item of measured) {
+      doc.font(item.font).fontSize(size).fillColor(color);
+      doc.text(item.run, cursorX, y, { lineBreak: false, continued: false });
+      cursorX += item.width;
+    }
+  });
 }
 
 export async function createDepartmentApprovedPdf(year, month, departmentId) {
   const sections = await getPrintReportSections(year, month, departmentId);
   const chunks = [];
   const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 15, bufferPages: true, autoFirstPage: true });
-  const fontPath = findPdfFont();
-  if (!fontPath) throw new AppError('The bundled Ethiopic PDF font could not be found. Check that server/fonts/NotoSansEthiopic-Regular.ttf is included in the deployment.', 500);
-  doc.font(fontPath);
+  const fonts = findPdfFonts();
+  if (!fonts.ethiopic || !fonts.latin) {
+    throw new AppError('PDF fonts are missing. Include NotoSansEthiopic-Regular.ttf and DejaVuSans.ttf in server/fonts.', 500);
+  }
+  doc.registerFont('Ethiopic', fonts.ethiopic);
+  doc.registerFont('Latin', fonts.latin);
+  doc.registerFont('LatinBold', fonts.latinBold || fonts.latin);
   doc.on('data', (chunk) => chunks.push(chunk));
   const pageWidth = doc.page.width - 30;
   const widths = [24, 100, 48, 35, 35, 35, 42, 42, 42, 42, 46, 46, 46, 48, 54, 46, 46];
@@ -281,19 +325,19 @@ export async function createDepartmentApprovedPdf(year, month, departmentId) {
   const colWidths = widths.map((x) => x * scale);
   let y = 20;
   const drawText = (text, x, top, width, height, options = {}) => {
-    doc.fontSize(options.size || 7).fillColor(options.color || '#111827').text(String(text ?? ''), x + 2, top + 2, { width: width - 4, height: height - 4, align: options.align || 'center', valign: 'center', ellipsis: true, lineBreak: true });
+    drawMixedScriptText(doc, text, x, top, width, height, options, fonts);
   };
   const drawCell = (text, col, top, height, options = {}) => {
     const x = 15 + colWidths.slice(0, col).reduce((a, b) => a + b, 0);
     doc.save().lineWidth(0.4).strokeColor('#64748B').rect(x, top, colWidths[col], height).stroke().restore();
     drawText(text, x, top, colWidths[col], height, options);
   };
-  doc.fontSize(14).fillColor('#17365D').text(AMHARIC_TITLE(year), 20, y, { width: pageWidth, align: 'center' });
+  drawText(AMHARIC_TITLE(year), 20, y, pageWidth, 20, { size: 14, color: '#17365D', bold: true });
   y += 24;
-  doc.fontSize(9).fillColor('#111827').text(`Ethiopian ${year}/${month} — ${ETHIOPIAN_MONTHS[month - 1]}`, 20, y, { width: pageWidth, align: 'center' });
+  drawText(`Ethiopian ${year}/${month} — ${ETHIOPIAN_MONTHS[month - 1]}`, 20, y, pageWidth, 16, { size: 9 });
   y += 25;
   for (const section of sections) {
-    if (y > 480) { doc.addPage(); doc.font(fontPath); y = 20; }
+    if (y > 480) { doc.addPage(); y = 20; }
     doc.save().fillColor('#17365D').rect(15, y, pageWidth, 21).fill().restore();
     drawText(`${AMHARIC_TITLE(year)} — ${section.department.name} — ${ETHIOPIAN_MONTHS[month - 1]}`, 15, y, pageWidth, 21, { size: 10, color: '#FFFFFF' });
     y += 21;
@@ -301,7 +345,7 @@ export async function createDepartmentApprovedPdf(year, month, departmentId) {
     headers.forEach((h, col) => drawCell(h, col, y, 34, { size: 5.5 }));
     y += 34;
     section.employees.forEach((employee, index) => {
-      if (y > 500) { doc.addPage(); doc.font(fontPath); y = 20; }
+      if (y > 500) { doc.addPage(); y = 20; }
       const row = employeePrintRow(employee, index);
       row.forEach((value, col) => drawCell(value, col, y, 20, { size: 6.5, align: col === 1 ? 'left' : 'center' }));
       y += 20;
@@ -324,7 +368,7 @@ export async function createDepartmentApprovedPdf(year, month, departmentId) {
     }
     y += 78;
   }
-  if (!sections.length) doc.fontSize(10).fillColor('#64748B').text('No approved monthly report rows for the selected month.', 20, y + 15);
+  if (!sections.length) drawText('No approved monthly report rows for the selected month.', 20, y + 15, pageWidth, 20, { size: 10, color: '#64748B' });
   const finished = new Promise((resolve, reject) => { doc.once('end', resolve); doc.once('error', reject); });
   doc.end();
   await finished;

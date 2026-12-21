@@ -5,6 +5,8 @@ export default function AppHeader({ user, onLogout, onRefresh, onChangePassword 
   return <header className="app-header">
     <div className="brand"><h1>Bati Hospital Overtime Management System</h1><small>የባቲ መጀመሪያ ደረጃ ሆስፒታል · Overtime Payment Management</small></div>
     {user && <div className="header-user"><span>{user.username} · {user.role}{user.departmentName ? ` · ${user.departmentName}` : ''}</span>
-      <Button variant="secondary" onClick={onChangePassword}>Change password</Button><Button variant="secondary" onClick={onRefresh}>Refresh</Button><Button variant="secondary" onClick={onLogout}>Logout / ውጣ</Button></div>}
+      {user.role !== 'ADMIN' && <Button variant="secondary" onClick={onChangePassword}>Change password</Button>}
+      <Button variant="secondary" onClick={onRefresh}>Refresh</Button>
+      {user.role !== 'ADMIN' && <Button variant="secondary" onClick={onLogout}>Logout / ውጣ</Button>}</div>}
   </header>;
 }

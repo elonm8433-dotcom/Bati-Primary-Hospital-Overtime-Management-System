@@ -13,7 +13,7 @@ const today = () => gregorianToEthiopian(new Date(Date.UTC(new Date().getFullYea
 const money = (value) => Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
 const statusText = (status) => status === 'SUBMITTED' ? 'PENDING' : status;
 
-export default function AdminDashboard({ user }) {
+export default function AdminDashboard({ user, onLogout, onChangePassword }) {
   const [tab, setTab] = useState('overview');
   const [dashboard, setDashboard] = useState(null);
   const [error, setError] = useState('');
@@ -27,21 +27,44 @@ export default function AdminDashboard({ user }) {
     ['overview', 'Overview'], ['departments', 'Departments'], ['employees', 'Employees'], ['users', 'Users'],
     ['holidays', 'Holiday calendar'], ['reports', 'Reports & approvals'], ['entry', 'Admin data entry'], ['signcheck', 'Sign check'], ['settings', 'System settings']
   ];
+  const navItems = [
+    ['overview', 'Overview', '▦'], ['departments', 'Departments', '▤'], ['employees', 'Employees', '♙'],
+    ['users', 'Users', '♧'], ['holidays', 'Holiday calendar', '▦'], ['reports', 'Reports & approvals', '▣'],
+    ['entry', 'Admin data entry', '＋'], ['signcheck', 'Sign check', '✓'], ['settings', 'System settings', '⚙']
+  ];
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   if (!dashboard && !error) return <div className="page-shell"><Panel><Loading label="Loading administrator dashboard…" /></Panel></div>;
-  return <div className="page-shell">
-    <div className="tabs">{tabs.map(([key, label]) => <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>{label}</button>)}</div>
-    {error && <Notice type="error">{error}</Notice>}
-    {dashboard && <>
-      {tab === 'overview' && <Overview data={dashboard} onRefresh={reload} />}
-      {tab === 'departments' && <DepartmentsPage data={dashboard} onReload={reload} />}
-      {tab === 'employees' && <EmployeesPage data={dashboard} onReload={reload} />}
-      {tab === 'users' && <UsersPage data={dashboard} onReload={reload} />}
-      {tab === 'holidays' && <HolidaysPage onReload={reload} />}
-      {tab === 'reports' && <ReportsPage data={dashboard} />}
-      {tab === 'entry' && <AdminEntryPage />}
-      {tab === 'signcheck' && <SignCheckPage departments={dashboard.departments.filter((d) => d.status === 'ACTIVE')} isAdmin isPrimaryAdmin={user.isPrimaryAdmin} />}
-      {tab === 'settings' && <SystemSettingsPage data={dashboard} onReload={reload} />}
-    </>}
+  return <div className={`admin-layout ${mobileNavOpen ? 'admin-nav-expanded' : ''}`}>
+    <aside className="admin-sidebar">
+      <div className="admin-sidebar-top">
+        <button type="button" className="admin-sidebar-toggle" aria-label="Expand or collapse navigation" title="Expand or collapse navigation" onClick={() => setMobileNavOpen((v) => !v)}>
+          <span className="admin-menu-glyph">☰</span><span className="admin-nav-label">Administrator menu</span>
+        </button>
+      </div>
+      <nav className="admin-sidebar-nav" aria-label="Administrator navigation">
+        {navItems.map(([key, label, icon]) => <button type="button" key={key} title={label} aria-label={label} className={`admin-nav-item ${tab === key ? 'active' : ''}`} onClick={() => { setTab(key); setMobileNavOpen(false); }}>
+          <span className="admin-nav-icon" aria-hidden="true">{icon}</span><span className="admin-nav-label">{label}</span>
+        </button>)}
+      </nav>
+      <div className="admin-sidebar-footer">
+        <button type="button" className="admin-nav-item" title="Change password" onClick={() => onChangePassword?.()}><span className="admin-nav-icon" aria-hidden="true">⌑</span><span className="admin-nav-label">Change password</span></button>
+        <button type="button" className="admin-nav-item admin-logout-item" title="Logout" onClick={() => onLogout?.()}><span className="admin-nav-icon" aria-hidden="true">⇥</span><span className="admin-nav-label">Logout</span></button>
+      </div>
+    </aside>
+    <main className="admin-main">
+      {error && <Notice type="error">{error}</Notice>}
+      {dashboard && <>
+        {tab === 'overview' && <Overview data={dashboard} onRefresh={reload} />}
+        {tab === 'departments' && <DepartmentsPage data={dashboard} onReload={reload} />}
+        {tab === 'employees' && <EmployeesPage data={dashboard} onReload={reload} />}
+        {tab === 'users' && <UsersPage data={dashboard} onReload={reload} />}
+        {tab === 'holidays' && <HolidaysPage onReload={reload} />}
+        {tab === 'reports' && <ReportsPage data={dashboard} />}
+        {tab === 'entry' && <AdminEntryPage />}
+        {tab === 'signcheck' && <SignCheckPage departments={dashboard.departments.filter((d) => d.status === 'ACTIVE')} isAdmin isPrimaryAdmin={user.isPrimaryAdmin} />}
+        {tab === 'settings' && <SystemSettingsPage data={dashboard} onReload={reload} />}
+      </>}
+    </main>
   </div>;
 }
 
