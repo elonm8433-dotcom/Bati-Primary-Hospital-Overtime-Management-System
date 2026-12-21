@@ -12,7 +12,9 @@ import { notFound, errorHandler } from './middleware/errorHandler.js';
 const app = express();
 // Vercel forwards the original client IP through X-Forwarded-For.
 app.set('trust proxy', 1);
-const allowedOrigins = String(process.env.CLIENT_ORIGIN || 'http://localhost:5173').split(',').map((x) => x.trim());
+const allowedOrigins = String(process.env.CLIENT_ORIGIN || 'http://localhost:5173')
+  .split(',')
+  .map((x) => x.trim().replace(/\/$/, ''));
 console.log('CLIENT_ORIGIN configured:', process.env.CLIENT_ORIGIN);
 console.log('Allowed origins:', allowedOrigins);
 app.disable('x-powered-by');
