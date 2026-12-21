@@ -7,6 +7,7 @@ export default function AppHeader({ user, onLogout, onRefresh, onChangePassword 
     {user && <div className="header-user"><span>{user.username} · {user.role}{user.departmentName ? ` · ${user.departmentName}` : ''}</span>
       {user.role !== 'ADMIN' && <Button variant="secondary" onClick={onChangePassword}>Change password</Button>}
       <Button variant="secondary" onClick={onRefresh}>Refresh</Button>
-      {user.role !== 'ADMIN' && <Button variant="secondary" onClick={onLogout}>Logout / ውጣ</Button>}</div>}
+      {user.role !== 'ADMIN' && <Button variant="secondary" onClick={onLogout}>Logout / ውጣ</Button>}
+    </div>}
   </header>;
 }

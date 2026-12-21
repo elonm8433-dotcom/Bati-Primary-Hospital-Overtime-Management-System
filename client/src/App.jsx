@@ -55,7 +55,7 @@ export default function App() {
   return <>
     <AppHeader user={user} onLogout={logout} onRefresh={refresh} onChangePassword={() => setPasswordScreen(true)} />
     {passwordScreen ? <ChangePasswordPage forced={Boolean(user.mustChangePassword)} onChanged={passwordChanged} onLogout={logout} onCancel={() => setPasswordScreen(false)} /> : <>
-      {user.role === 'ADMIN' && <AdminDashboard key={refreshKey} user={user} onLogout={logout} onChangePassword={() => setPasswordScreen(true)} />}
+      {user.role === 'ADMIN' && <AdminDashboard key={refreshKey} user={user} onLogout={logout} onChangePassword={() => setPasswordScreen(true)} onRefresh={refresh} />}
       {user.role === 'DEPARTMENT' && <DepartmentDashboard key={refreshKey} user={user} onChangePassword={() => setPasswordScreen(true)} />}
       {user.role === 'REVIEWER' && <ReviewerDashboard key={refreshKey} user={user} onChangePassword={() => setPasswordScreen(true)} />}
     </>}
