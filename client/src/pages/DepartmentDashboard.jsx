@@ -4,6 +4,7 @@ import { Button, DataTable, Field, Loading, Notice, Panel, StatusPill, StatCard 
 import { PeriodFields } from '../components/PeriodFields.jsx';
 import { OvertimeFields, emptyInputs } from '../components/OvertimeFields.jsx';
 import { gregorianToEthiopian, ethiopianMonthName } from '../../../shared/calculations/ethiopianCalendar.js';
+import { buildExcelImportMessage } from '../utils/excelImportMessage.js';
 
 const today = () => gregorianToEthiopian(new Date(Date.UTC(new Date().getFullYear(), new Date().getMonth(), new Date().getDate())));
 const money = (value) => Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
@@ -35,9 +36,9 @@ export default function DepartmentDashboard({ user, onChangePassword }) {
     : context?.employees?.find((e) => String(e.id) === String(employeeId));
   const selectedEmployeeId = visitorMode ? visitorEmployeeId : employeeId;
 
-  const loadContext = useCallback(async (showLoading = true) => {
+  const loadContext = useCallback(async (showLoading = true, preserveMessage = false) => {
     if (showLoading) setLoading(true);
-    setMessage('');
+    if (!preserveMessage) setMessage('');
     try {
       const query = queryString(period);
       const [entry, visitor, features] = await Promise.all([
@@ -106,9 +107,10 @@ export default function DepartmentDashboard({ user, onChangePassword }) {
     setBusy(true); setMessage('');
     try {
       const result = await api('/overtime/import', { method: 'POST', body });
-      const skipped = result.data.rejected || [];
-      setMessage(`Excel import completed. ${result.data.imported ?? 0} employee record(s) submitted. ${result.data.rejectedCount || 0} employee record(s) rejected because the monthly data was already approved.${skipped.length ? `\nRejected rows:\n${skipped.join('\n')}` : ''}`);
-      setMessageType('success'); setFile(null); await loadContext(false);
+      setFile(null);
+      await loadContext(false, true);
+      setMessage(buildExcelImportMessage(result.data, { admin: false }));
+      setMessageType(result.data?.allApproved ? 'warning' : (Number(result.data?.rejectedCount || 0) > 0 ? 'warning' : 'success'));
     } catch (error) { setMessage(error.message); setMessageType('error'); }
     finally { setBusy(false); }
   };
@@ -131,6 +133,7 @@ export default function DepartmentDashboard({ user, onChangePassword }) {
   return <div className="page-shell">
     <div className="dashboard-greeting"><div><h2 className="section-heading amharic">የክፍል ትርፍ ሰዓት መቆጣጠሪያ</h2><div className="subheading">{context?.department?.name || user.departmentName || 'Department'} · {period.year} / {ethiopianMonthName(period.month)}</div></div>
 </div>
+    {message && <Notice type={messageType} onClose={() => setMessage('')}>{message}</Notice>}
     <div className="tabs">
       <button className={tab === 'entry' ? 'active' : ''} onClick={() => { setTab('entry'); setVisitorMode(false); setVisitorEmployeeId(''); clearForm(); }}>የትርፍ ሰዓት መመዝገቢያ</button>
       <button className={tab === 'report' ? 'active' : ''} onClick={() => setTab('report')}>ሪፖርት / Report</button>
@@ -172,7 +175,6 @@ export default function DepartmentDashboard({ user, onChangePassword }) {
           <div className="button-row"><Button disabled={busy} onClick={finalizeSubmission}>{busy ? 'Submitting…' : 'Submit overtime'}</Button><Button type="button" variant="secondary" disabled={busy} onClick={() => setConfirmSubmission(false)}>Cancel</Button></div>
         </div>}
       </>}
-      {message && <Notice type={messageType} onClose={() => setMessage('')}>{message}</Notice>}
     </Panel>}
 
     {tab === 'report' && <>

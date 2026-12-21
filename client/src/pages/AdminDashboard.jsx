@@ -8,6 +8,7 @@ import { gregorianToEthiopian } from '../../../shared/calculations/ethiopianCale
 import { ETHIOPIAN_MONTHS } from '../../../shared/constants/overtime.js';
 import { SignCheckPage } from './SignCheckPage.jsx';
 import { queryString, downloadFile } from '../services/api.js';
+import { buildExcelImportMessage } from '../utils/excelImportMessage.js';
 
 const today = () => gregorianToEthiopian(new Date(Date.UTC(new Date().getFullYear(), new Date().getMonth(), new Date().getDate())));
 const money = (value) => Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
@@ -499,9 +500,9 @@ function AdminEntryPage() {
     setBusy(true); setMessage('');
     try {
       const result = await api('/overtime/import', { method: 'POST', body: formData });
-      const skipped = result.data.rejected || [];
-      setMessage(`${result.data.imported} row(s) imported and saved as APPROVED. ${result.data.rejectedCount || 0} employee row(s) rejected because the monthly data was already approved. ${money(result.data.totalHours)} / ${money(result.data.departmentLimit)} actual hours.${skipped.length ? `\nRejected rows:\n${skipped.join('\n')}` : ''}`);
-      setFile(null); await loadRecords();
+      setFile(null);
+      await loadRecords();
+      setMessage(buildExcelImportMessage(result.data, { admin: true }));
     }
     catch (e) { setMessage(e.message); }
     finally { setBusy(false); }

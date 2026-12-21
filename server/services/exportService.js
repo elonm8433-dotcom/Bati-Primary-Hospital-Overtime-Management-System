@@ -276,99 +276,238 @@ function findPdfFonts() {
 
 function drawMixedScriptText(doc, fonts, value, x, top, width, height, options = {}) {
   const text = String(value ?? '');
-  const size = options.size || 7;
+  const baseSize = options.size || 7;
+  const minSize = options.minSize || 4.3;
   const color = options.color || '#111827';
   const align = options.align || 'center';
+  const padding = options.padding ?? 4;
   const lines = text.split('\n');
-  const lineHeight = Math.min(size * 1.35, (height - 3) / Math.max(lines.length, 1));
+  const maxLineHeight = Math.min(baseSize * 1.3, (height - 2) / Math.max(lines.length, 1));
+
   const drawLine = (line, lineTop) => {
     const parts = line.match(/[\u1200-\u137F]+|[^\u1200-\u137F]+/g) || [''];
-    const measured = parts.map((part) => {
-      const isEthiopic = /[\u1200-\u137F]/.test(part);
-      const font = isEthiopic ? fonts.ethiopic : (options.bold ? fonts.latinBold : fonts.latin);
-      doc.font(font).fontSize(size);
+    const getFont = (part) => /[\u1200-\u137F]/.test(part)
+      ? fonts.ethiopic
+      : (options.bold ? fonts.latinBold : fonts.latin);
+    const measure = (fontSize) => parts.map((part) => {
+      const font = getFont(part);
+      doc.font(font).fontSize(fontSize);
       return { part, font, width: doc.widthOfString(part) };
     });
-    const total = measured.reduce((sum, item) => sum + item.width, 0);
-    let cursor = x + 2;
-    if (align === 'center') cursor += Math.max(0, (width - 4 - total) / 2);
-    else if (align === 'right') cursor += Math.max(0, width - 4 - total);
+
+    const available = Math.max(1, width - (padding * 2));
+    let fontSize = baseSize;
+    let measured = measure(fontSize);
+    let total = measured.reduce((sum, item) => sum + item.width, 0);
+    // Numeric values and long Latin names must stay inside their own cells.
+    // Shrink only when needed; keep the normal report text comfortably readable.
+    while (total > available && fontSize > minSize) {
+      fontSize = Math.max(minSize, fontSize - 0.25);
+      measured = measure(fontSize);
+      total = measured.reduce((sum, item) => sum + item.width, 0);
+    }
+
+    let cursor = x + padding;
+    if (align === 'center') cursor += Math.max(0, (available - total) / 2);
+    else if (align === 'right') cursor += Math.max(0, available - total);
+    const lineHeight = Math.min(fontSize * 1.25, maxLineHeight);
+    const drawY = lineTop + Math.max(0, (maxLineHeight - lineHeight) / 2);
     doc.save();
-    doc.fillColor(color).fontSize(size);
+    doc.fillColor(color);
     for (const item of measured) {
-      doc.font(item.font).text(item.part, cursor, lineTop, { lineBreak: false, continued: false });
+      doc.font(item.font).fontSize(fontSize);
+      doc.text(item.part, cursor, drawY, { lineBreak: false, continued: false });
       cursor += item.width;
     }
     doc.restore();
   };
-  const totalLineHeight = lineHeight * lines.length;
-  const firstTop = top + Math.max(1, (height - totalLineHeight) / 2);
-  lines.forEach((line, index) => drawLine(line, firstTop + index * lineHeight));
+
+  const totalHeight = maxLineHeight * lines.length;
+  const firstTop = top + Math.max(1, (height - totalHeight) / 2);
+  lines.forEach((line, index) => drawLine(line, firstTop + index * maxLineHeight));
+}
+
+function pdfPrintValue(value, columnIndex) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return String(value ?? '');
+  if (columnIndex === 0) return String(Math.round(value));
+  // Match the administrator's Excel number format (#,##0.00). This also prevents
+  // raw floating-point tails from running over the PDF table borders.
+  return new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  }).format(value);
 }
 
 export async function createDepartmentApprovedPdf(year, month, departmentId) {
   const sections = await getPrintReportSections(year, month, departmentId);
   const chunks = [];
-  const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 15, bufferPages: true, autoFirstPage: true });
+  const doc = new PDFDocument({
+    size: 'A4',
+    layout: 'landscape',
+    margin: 18,
+    bufferPages: true,
+    autoFirstPage: true
+  });
   const fonts = findPdfFonts();
   if (!fonts.ethiopic || !fonts.latin) {
     throw new AppError('Required PDF fonts are missing. Ensure the Ethiopic and DejaVu Sans font files are included in server/fonts/.', 500);
   }
   fonts.latinBold ||= fonts.latin;
   doc.on('data', (chunk) => chunks.push(chunk));
-  const pageWidth = doc.page.width - 30;
-  const widths = [24, 100, 48, 35, 35, 35, 42, 42, 42, 42, 46, 46, 46, 48, 54, 46, 46];
-  const totalWidth = widths.reduce((a, b) => a + b, 0);
-  const scale = pageWidth / totalWidth;
-  const colWidths = widths.map((x) => x * scale);
-  let y = 20;
-  const drawText = (text, x, top, width, height, options = {}) => {
-    drawMixedScriptText(doc, fonts, text, x, top, width, height, options);
-  };
-  const drawCell = (text, col, top, height, options = {}) => {
-    const x = 15 + colWidths.slice(0, col).reduce((a, b) => a + b, 0);
-    doc.save().lineWidth(0.4).strokeColor('#64748B').rect(x, top, colWidths[col], height).stroke().restore();
-    drawText(text, x, top, colWidths[col], height, options);
-  };
-  drawText(AMHARIC_TITLE(year), 20, y, pageWidth, 24, { size: 14, color: '#17365D', bold: true });
-  y += 24;
-  drawText(`Ethiopian ${year}/${month} — ${ETHIOPIAN_MONTHS[month - 1]}`, 20, y, pageWidth, 20, { size: 9 });
-  y += 25;
-  for (const section of sections) {
-    if (y > 480) { doc.addPage(); y = 20; }
-    doc.save().fillColor('#17365D').rect(15, y, pageWidth, 21).fill().restore();
-    drawText(`${AMHARIC_TITLE(year)} — ${section.department.name} — ${ETHIOPIAN_MONTHS[month - 1]}`, 15, y, pageWidth, 21, { size: 10, color: '#FFFFFF', bold: true });
-    y += 21;
-    const headers = PRINT_HEADERS.map((h) => h.replace(/\s+/g, '\n'));
-    headers.forEach((h, col) => drawCell(h, col, y, 34, { size: 5.5, bold: true }));
-    y += 34;
-    section.employees.forEach((employee, index) => {
-      if (y > 500) { doc.addPage(); y = 20; }
-      const row = employeePrintRow(employee, index);
-      row.forEach((value, col) => drawCell(value, col, y, 20, { size: 6.5, align: col === 1 ? 'left' : 'center' }));
-      y += 20;
+
+  const margin = 18;
+  const pageWidth = doc.page.width - margin * 2;
+  const pageBottom = doc.page.height - margin - 18;
+  // These relative widths match the 17 columns in the administrator's Excel print sheet.
+  const excelColumnWidths = [5, 22, 11, 8, 8, 8, 9, 9, 9, 9, 9, 10, 10, 10, 11, 12, 12];
+  const widthTotal = excelColumnWidths.reduce((sum, width) => sum + width, 0);
+  const columnWidths = excelColumnWidths.map((width) => pageWidth * width / widthTotal);
+  const columnX = (column) => margin + columnWidths.slice(0, column).reduce((sum, width) => sum + width, 0);
+
+  const drawCell = (value, column, top, height, options = {}) => {
+    const x = columnX(column);
+    const width = columnWidths[column];
+    const fill = options.fill || '#FFFFFF';
+    doc.save();
+    doc.fillColor(fill).rect(x, top, width, height).fill();
+    doc.lineWidth(options.lineWidth || 0.35).strokeColor(options.border || '#B8C4D2');
+    doc.rect(x, top, width, height).stroke();
+    doc.restore();
+    drawMixedScriptText(doc, fonts, pdfPrintValue(value, column), x, top, width, height, {
+      size: options.size || 6.4,
+      minSize: options.minSize || 4.5,
+      color: options.color || '#17212F',
+      bold: Boolean(options.bold),
+      align: options.align || (column === 1 ? 'left' : 'right'),
+      padding: column === 1 ? 5 : 4
     });
+  };
+
+  const drawTableHeader = (top) => {
+    const headerHeight = 36;
+    PRINT_HEADERS.forEach((header, column) => {
+      drawCell(header.replace(/\s+/g, '\n'), column, top, headerHeight, {
+        size: 6.1, minSize: 5, bold: true, align: 'center',
+        fill: '#DBEAFE', color: '#17365D', border: '#8298B2', lineWidth: 0.45
+      });
+    });
+    return top + headerHeight;
+  };
+
+  let pageCount = 0;
+  const startPage = (section, firstPage = false) => {
+    if (pageCount > 0) doc.addPage();
+    pageCount += 1;
+    let y = margin;
+    if (firstPage) {
+      drawMixedScriptText(doc, fonts, AMHARIC_TITLE(year), margin, y, pageWidth, 25, {
+        size: 13, minSize: 10, bold: true, color: '#17365D', align: 'center'
+      });
+      y += 25;
+      drawMixedScriptText(doc, fonts, `Ethiopian ${year}/${month} — ${ETHIOPIAN_MONTHS[Number(month) - 1]}`, margin, y, pageWidth, 16, {
+        size: 8, minSize: 7, color: '#334155', align: 'center'
+      });
+      y += 20;
+    } else {
+      drawMixedScriptText(doc, fonts, AMHARIC_TITLE(year), margin, y, pageWidth, 16, {
+        size: 9, minSize: 8, bold: true, color: '#17365D', align: 'center'
+      });
+      y += 17;
+    }
+    doc.save().fillColor('#17365D').rect(margin, y, pageWidth, 21).fill().restore();
+    drawMixedScriptText(doc, fonts,
+      `${AMHARIC_TITLE(year)} — ${section.department.name} — ${ETHIOPIAN_MONTHS[Number(month) - 1]}`,
+      margin + 2, y, pageWidth - 4, 21,
+      { size: 9, minSize: 6.5, bold: true, color: '#FFFFFF', align: 'center' }
+    );
+    y += 21;
+    y = drawTableHeader(y);
+    return y;
+  };
+
+  for (const section of sections) {
+    let y = startPage(section, true);
+    const rowHeight = 21;
+    const reserveForTotalAndSignatures = 21 + 8 + 58 + 8;
+
+    section.employees.forEach((employee, index) => {
+      if (y + rowHeight + reserveForTotalAndSignatures > pageBottom) {
+        y = startPage(section, false);
+      }
+      const row = employeePrintRow(employee, index);
+      row.forEach((value, column) => {
+        drawCell(value, column, y, rowHeight, {
+          size: 6.4,
+          minSize: 4.5,
+          align: column === 1 ? 'left' : (column === 0 || column >= 15 ? 'center' : 'right'),
+          fill: index % 2 === 0 ? '#FFFFFF' : '#F8FAFC'
+        });
+      });
+      y += rowHeight;
+    });
+
+    const signatureHeight = 58;
+    if (y + 21 + 8 + signatureHeight + 8 > pageBottom) {
+      y = startPage(section, false);
+    }
     const totals = departmentTotals(section.employees);
     const totalRow = ['', 'DEPARTMENT TOTAL', '', ...totals.slice(0, 7), totals[7], totals[8], '', totals[9], totals[10], '', ''];
-    totalRow.forEach((value, col) => drawCell(value, col, y, 21, { size: 6.5, bold: true }));
-    y += 25;
-    const blocks = [
-      [0, 4, 'ያረጋገጠው ኬዝ ቲም'], [4, 8, 'SBFR ቲም'],
-      [8, 12, 'ያጸደቀው የፈውስ ህክምና የስራ ሂደት'], [12, 17, 'ስራ አስኪያጅ']
+    totalRow.forEach((value, column) => {
+      drawCell(value, column, y, 22, {
+        size: 6.4, minSize: 4.5, bold: true,
+        align: column === 1 ? 'left' : (column === 0 || column >= 15 ? 'center' : 'right'),
+        fill: '#E2E8F0', border: '#8298B2', lineWidth: 0.45
+      });
+    });
+    y += 29;
+
+    const signatureBlocks = [
+      [0, 4, 'ያረጋገጠው ኬዝ ቲም'],
+      [4, 8, 'SBFR ቲም'],
+      [8, 12, 'ያጸደቀው የፈውስ ህክምና የስራ ሂደት'],
+      [12, 17, 'ስራ አስኪያጅ']
     ];
-    for (const [start, end, title] of blocks) {
-      const x = 15 + colWidths.slice(0, start).reduce((a, b) => a + b, 0);
-      const width = colWidths.slice(start, end).reduce((a, b) => a + b, 0);
-      doc.save().lineWidth(0.5).strokeColor('#94A3B8').rect(x, y, width, 58).stroke().restore();
-      drawText(title, x, y, width, 20, { size: 7 });
-      drawText('ስም ______________________', x, y + 19, width, 18, { size: 6, align: 'left' });
-      drawText('ፊርማ ____________________', x, y + 38, width, 18, { size: 6, align: 'left' });
+    for (const [start, end, label] of signatureBlocks) {
+      const x = columnX(start);
+      const width = columnWidths.slice(start, end).reduce((sum, cellWidth) => sum + cellWidth, 0);
+      doc.save();
+      doc.fillColor('#F8FAFC').rect(x, y, width, signatureHeight).fill();
+      doc.lineWidth(0.45).strokeColor('#94A3B8').rect(x, y, width, signatureHeight).stroke();
+      doc.restore();
+      drawMixedScriptText(doc, fonts, label, x + 2, y + 2, width - 4, 16, {
+        size: 6.4, minSize: 5, bold: true, color: '#26384C', align: 'center'
+      });
+      drawMixedScriptText(doc, fonts, 'ስም ____________________', x + 5, y + 20, width - 10, 16, {
+        size: 5.8, minSize: 4.7, color: '#26384C', align: 'left'
+      });
+      drawMixedScriptText(doc, fonts, 'ፊርማ __________________', x + 5, y + 39, width - 10, 16, {
+        size: 5.8, minSize: 4.7, color: '#26384C', align: 'left'
+      });
     }
-    y += 78;
   }
-  if (!sections.length) drawText('No approved monthly report rows for the selected month.', 20, y + 15, pageWidth, 24, { size: 10, align: 'left' });
-  const finished = new Promise((resolve, reject) => { doc.once('end', resolve); doc.once('error', reject); });
+
+  if (!sections.length) {
+    drawMixedScriptText(doc, fonts, 'No approved monthly report rows for the selected month.', margin, 80, pageWidth, 24, {
+      size: 10, minSize: 8, color: '#334155', align: 'left'
+    });
+  }
+
+  // Add real PDF page numbers after all pages have been laid out.
+  const pageRange = doc.bufferedPageRange();
+  for (let page = pageRange.start; page < pageRange.start + pageRange.count; page += 1) {
+    doc.switchToPage(page);
+    doc.font(fonts.latin).fontSize(6).fillColor('#64748B');
+    doc.text(`Page ${page + 1} of ${pageRange.count}`, margin, doc.page.height - 13, {
+      width: pageWidth, align: 'right', lineBreak: false
+    });
+  }
+
+  const finished = new Promise((resolve, reject) => {
+    doc.once('end', resolve);
+    doc.once('error', reject);
+  });
   doc.end();
   await finished;
   return Buffer.concat(chunks);
 }
+

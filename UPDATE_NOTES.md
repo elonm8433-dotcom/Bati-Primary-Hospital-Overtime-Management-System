@@ -4,13 +4,17 @@
 
 1. **Department Excel upload rejection details**
    - If an uploaded workbook contains invalid rows and rows for employees whose monthly overtime is already approved, the department user now receives both sets of reasons.
-   - The approved employee's row number and name are included, with an explanation that the row was rejected because its data is already approved.
+   - The department screen now displays the full rejected-row details after refresh, instead of clearing the notification.
+   - When every row is already approved, it explicitly says that no rows were uploaded. When approved and eligible rows are mixed, approved rows are skipped while pending/new eligible rows are submitted.
    - No approved record is overwritten.
 
 2. **Department PDF mixed-script font correction**
    - The department PDF continues to use the same monthly print-report data source as the administrator's printable Excel report (`getPrintReportSections`).
    - Department users can download only their own department's approved monthly records; the server derives the department from the authenticated account.
-   - The PDF now uses the bundled Noto Ethiopic font for Amharic and DejaVu Sans for Latin letters, numbers, punctuation, and other ordinary characters.
+   - The PDF uses the same print headers, employee rows, totals, and report source as the administrator's Excel print sheet.
+   - Numeric values are formatted to two decimal places like Excel, fit to the cell width, and no longer use long raw floating-point strings that can spill across borders.
+   - The PDF table has clearer header/total shading, alternating rows, repeat headers on new pages, and page numbers.
+   - The PDF uses the bundled Noto Ethiopic font for Amharic and DejaVu Sans for Latin letters, numbers, punctuation, and other ordinary characters.
    - The administrator's Excel report behavior and department-selection behavior are unchanged.
    - The PDF download setting and approval checks remain in place.
 
@@ -27,6 +31,13 @@ A complete Amharic/English language selector is not included in this update. The
 
 ## Deployment and validation
 
-- Server JavaScript syntax checks passed.
-- The full Vite build and live PDF generation were not verified in this environment because dependency installation did not complete.
+- Server and client JavaScript syntax checks were run after the changes.
+- The full Vite build and live PDF generation still need to be verified in your project environment before deployment.
 - Preserve your existing `server/.env` file and Vercel environment variables. This update ZIP intentionally excludes `.env` files and `.git`.
+
+## Vercel static asset deployment fix
+- `vercel.json` now explicitly runs `npm run build` at the repository root and publishes the root `public/` directory.
+- This matches `client/vite.config.js`, which writes the Vite build to `../public`.
+- The `public/` folder is ignored by Git, so the Vercel build must generate it on every deployment.
+- The Express function and bundled PDF fonts configuration are retained.
+

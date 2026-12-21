@@ -164,8 +164,15 @@ export async function importOvertimeWorkbook({ user, buffer, year, month, depart
   if (historyItems.length) await OvertimeHistory.insertMany(historyItems);
   await audit(user, admin ? 'ADMIN_BULK_IMPORT' : 'BULK_EXCEL_IMPORT', 'OvertimeRecord', department._id, { year, month, employees: prepared.length, approvedSkipped: approvedRejected.length, totalHours });
   return {
-    ok: true, imported: prepared.length, rejectedCount: approvedRejected.length,
-    rejected: approvedRejected, totalHours, departmentLimit: cap.departmentLimit,
+    ok: true,
+    imported: prepared.length,
+    acceptedCount: prepared.length,
+    totalEmployeeRows: parsedRows.length,
+    rejectedCount: approvedRejected.length,
+    rejected: approvedRejected,
+    allApproved: prepared.length === 0 && approvedRejected.length > 0,
+    totalHours,
+    departmentLimit: cap.departmentLimit,
     status: admin ? 'APPROVED' : 'SUBMITTED'
   };
 }
