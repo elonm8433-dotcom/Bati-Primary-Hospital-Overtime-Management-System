@@ -13,12 +13,27 @@ const app = express();
 // Vercel forwards the original client IP through X-Forwarded-For.
 app.set('trust proxy', 1);
 const allowedOrigins = String(process.env.CLIENT_ORIGIN || 'http://localhost:5173').split(',').map((x) => x.trim());
+console.log('CLIENT_ORIGIN configured:', process.env.CLIENT_ORIGIN);
+console.log('Allowed origins:', allowedOrigins);
 app.disable('x-powered-by');
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
-app.use(cors({ origin: (origin, callback) => {
-  if (!origin || allowedOrigins.includes('*') || allowedOrigins.includes(origin)) return callback(null, true);
-  return callback(new Error('Origin is not allowed by CORS.'));
-}, credentials: false }));
+app.use(cors({
+  origin: (origin, callback) => {
+    console.log('Incoming request origin:', origin);
+    console.log('Allowed origins:', allowedOrigins);
+
+    if (
+      !origin ||
+      allowedOrigins.includes('*') ||
+      allowedOrigins.includes(origin)
+    ) {
+      return callback(null, true);
+    }
+
+    return callback(new Error(`Origin not allowed: ${origin}`));
+  },
+  credentials: false
+}));
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 if (process.env.NODE_ENV !== 'test') app.use(morgan('combined'));
