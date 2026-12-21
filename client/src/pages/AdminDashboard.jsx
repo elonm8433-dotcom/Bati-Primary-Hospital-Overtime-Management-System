@@ -143,6 +143,8 @@ function EmployeesPage({ data, onReload }) {
   const blank = { fullName: '', departmentId: '', monthlySalary: '', status: 'ACTIVE' };
   const [form, setForm] = useState(blank); const [editing, setEditing] = useState('');
   const [departmentFilter, setDepartmentFilter] = useState(''); const [search, setSearch] = useState('');
+  const employeeListRef = useRef(null);
+  const chooseDepartment = (id) => { setDepartmentFilter(id); requestAnimationFrame(() => employeeListRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); };
   const [message, setMessage] = useState(''); const [busy, setBusy] = useState(false);
   const formRef = useRef(null);
   const visible = data.employees.filter((e) => (!departmentFilter || String(e.department?._id || e.department) === departmentFilter)
@@ -181,10 +183,10 @@ function EmployeesPage({ data, onReload }) {
       <div className="employee-groups-layout">
         <aside className="department-quick-nav">
           <div className="department-quick-title">Departments</div>
-          <button className={!departmentFilter ? 'department-quick-button active' : 'department-quick-button'} onClick={() => setDepartmentFilter('')}>All departments <b>{data.employees.length}</b></button>
-          {data.departments.map((d) => { const count = data.employees.filter((e) => String(e.department?._id || e.department) === String(d._id)).length; return <button key={d._id} className={departmentFilter === String(d._id) ? 'department-quick-button active' : 'department-quick-button'} onClick={() => setDepartmentFilter(String(d._id))}>{d.name}<b>{count}</b></button>; })}
+          <button className={!departmentFilter ? 'department-quick-button active' : 'department-quick-button'} onClick={() => chooseDepartment('')}>All departments <b>{data.employees.length}</b></button>
+          {data.departments.map((d) => { const count = data.employees.filter((e) => String(e.department?._id || e.department) === String(d._id)).length; return <button key={d._id} className={departmentFilter === String(d._id) ? 'department-quick-button active' : 'department-quick-button'} onClick={() => chooseDepartment(String(d._id))}>{d.name}<b>{count}</b></button>; })}
         </aside>
-        <div className="employee-groups-content">
+        <div className="employee-groups-content" ref={employeeListRef}>
           {(departmentFilter ? data.departments.filter((d) => String(d._id) === departmentFilter) : data.departments).map((department) => {
             const group = visible.filter((e) => String(e.department?._id || e.department) === String(department._id));
             return <section className="employee-department-group" key={department._id}>
@@ -237,6 +239,32 @@ function DataSheetPage({ onReload }) {
     } catch (e) { setMessage(e.message); }
     finally { setBusy(false); }
   };
+  const deleteDepartmentData = async (department) => {
+    const label = `${ETHIOPIAN_MONTHS[selectedMonth - 1]}-${selectedYear}`;
+    if (!window.confirm(`PERMANENTLY DELETE ALL ${department.name} OVERTIME DATA FROM ${label}? Other departments and months will remain unchanged. This cannot be undone.`)) return;
+    setBusy(true); setMessage('');
+    try {
+      const result = await api(`/admin/data-sheets/${selectedYear}/${selectedMonth}/departments/${department.id}`, { method: 'DELETE' });
+      setMessage(result.message || 'Department data deleted from this monthly log.');
+      try { const refreshed = await api(`/admin/data-sheets/${selectedYear}/${selectedMonth}`); setRecords(refreshed.records || []); }
+      catch { setSelectedMonth(null); setRecords([]); }
+      await loadSheets(); await onReload();
+    } catch (e) { setMessage(e.message); }
+    finally { setBusy(false); }
+  };
+  const deleteEmployeeData = async (department, employee) => {
+    const label = `${ETHIOPIAN_MONTHS[selectedMonth - 1]}-${selectedYear}`;
+    if (!window.confirm(`PERMANENTLY DELETE ${employee.name}'S OVERTIME DATA FROM ${department.name} IN ${label}? Only this employee's data in this department and month will be removed. The employee profile and other months will remain unchanged.`)) return;
+    setBusy(true); setMessage('');
+    try {
+      const result = await api(`/admin/data-sheets/${selectedYear}/${selectedMonth}/departments/${department.id}/employees/${employee.id}`, { method: 'DELETE' });
+      setMessage(result.message || 'Employee data deleted from this monthly log.');
+      try { const refreshed = await api(`/admin/data-sheets/${selectedYear}/${selectedMonth}`); setRecords(refreshed.records || []); }
+      catch { setSelectedMonth(null); setRecords([]); }
+      await loadSheets(); await onReload();
+    } catch (e) { setMessage(e.message); }
+    finally { setBusy(false); }
+  };
   const deleteYear = async (year) => {
     if (!window.confirm(`PERMANENTLY DELETE THE ENTIRE ${year} DATA SHEET? Every monthly overtime record for this year will be removed from the system and reports. This cannot be undone. Download and safely store the data first.`)) return;
     setBusy(true); setMessage('');
@@ -273,8 +301,12 @@ function DataSheetPage({ onReload }) {
       <div className="datasheet-detail-summary"><span>{records.length} overtime record(s)</span><span>{departments.length} department(s)</span></div>
       {departments.map((department) => {
         const group = records.filter((r) => String(r.department?._id || r.department || 'unknown') === department.id);
+        const employees = [...new Map(group.map((r) => [String(r.employee?._id || r.employee || r.employeeNameSnapshot), {
+          id: String(r.employee?._id || r.employee || ''), name: r.employeeNameSnapshot || 'Unnamed employee'
+        }])).values()].filter((employee) => employee.id);
         return <section className="datasheet-department" key={department.id}>
-          <h3>{department.name} <span>{group.length} record(s)</span></h3>
+          <div className="datasheet-department-heading"><h3>{department.name} <span>{group.length} record(s)</span></h3><Button className="tiny" variant="danger" disabled={busy || department.id === 'unknown'} onClick={() => deleteDepartmentData(department)}>Delete all department data</Button></div>
+          <div className="datasheet-employee-delete-list"><strong>Delete one employee's data in this month</strong>{employees.map((employee) => <div className="datasheet-employee-delete-row" key={employee.id}><span>{employee.name}</span><Button className="tiny" variant="danger" disabled={busy} onClick={() => deleteEmployeeData(department, employee)}>Delete employee data</Button></div>)}</div>
           <DataTable columns={[
             { key: 'employeeNameSnapshot', label: 'Employee' },
             { key: 'status', label: 'Status', render: (r) => <StatusPill status={r.status} /> },

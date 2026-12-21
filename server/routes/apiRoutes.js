@@ -20,6 +20,8 @@ router.get('/admin/audit', allowRoles('ADMIN'), admin.getAuditLog);
 router.get('/admin/data-sheets', allowRoles('ADMIN'), admin.listDataSheets);
 router.get('/admin/data-sheets/:year/:month', allowRoles('ADMIN'), admin.getDataSheetMonth);
 router.delete('/admin/data-sheets/:year/:month', allowRoles('ADMIN'), admin.deleteDataSheetMonth);
+router.delete('/admin/data-sheets/:year/:month/departments/:departmentId', allowRoles('ADMIN'), admin.deleteDataSheetDepartment);
+router.delete('/admin/data-sheets/:year/:month/departments/:departmentId/employees/:employeeId', allowRoles('ADMIN'), admin.deleteDataSheetEmployee);
 router.delete('/admin/data-sheets/:year', allowRoles('ADMIN'), admin.deleteDataSheetYear);
 router.get('/departments', allowRoles('ADMIN'), admin.listDepartments);
 router.post('/departments', allowRoles('ADMIN'), admin.createDepartment);

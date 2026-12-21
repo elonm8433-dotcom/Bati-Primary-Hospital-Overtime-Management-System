@@ -60,3 +60,11 @@ A complete Amharic/English language selector is not included in this update. The
 - Added a collapse/expand control for the Admin sidebar on desktop and tablet as well as the existing mobile behavior.
 - Changed the Employee page department selector to a non-sticky, two-column grid at all screen sizes. It remains fully scrollable even when a department is selected.
 - The Vercel configuration (`vercel.json`), Vercel entrypoint (`index.js`), and CORS setup (`server/app.js`) were kept unchanged from the V6 deployment-fix baseline.
+
+
+## V8 additions
+- Added Primary Admin-only deletion of all records for one department within a selected monthly Data Sheet log.
+- Added Primary Admin-only deletion of one employee's records within a selected department and month, preserving their employee profile and all other months.
+- Scoped deletion cleans matching overtime history, notifications, and sign-check entries.
+- Department quick-navigation buttons now filter the selected department and smoothly scroll to the employee list.
+- No Vercel configuration or deployment files were changed.

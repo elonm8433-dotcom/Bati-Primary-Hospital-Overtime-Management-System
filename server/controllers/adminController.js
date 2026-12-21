@@ -93,7 +93,7 @@ async function permanentlyDeleteOvertimeLogs(filter, user, entity, details) {
   await Promise.all([
     OvertimeHistory.deleteMany({ record: { $in: ids } }),
     Notification.deleteMany({ record: { $in: ids } }),
-    SignCheck.deleteMany({ ethiopianYear: filter.ethiopianYear, ...(filter.ethiopianMonth ? { ethiopianMonth: filter.ethiopianMonth } : {}) })
+    SignCheck.deleteMany({ ethiopianYear: filter.ethiopianYear, ...(filter.ethiopianMonth ? { ethiopianMonth: filter.ethiopianMonth } : {}), ...(filter.department ? { department: filter.department } : {}), ...(filter.employee ? { employee: filter.employee } : {}) })
   ]);
   const result = await OvertimeRecord.deleteMany({ _id: { $in: ids } });
   await audit(user, 'DELETE', entity, '', { ...details, recordsDeleted: result.deletedCount });
@@ -106,6 +106,24 @@ export const deleteDataSheetMonth = asyncHandler(async (req, res) => {
   if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 13) throw new AppError('Invalid Ethiopian year or month.');
   const recordsDeleted = await permanentlyDeleteOvertimeLogs({ ethiopianYear: year, ethiopianMonth: month }, req.user, 'DataSheetMonth', { year, month });
   res.json({ success: true, recordsDeleted, message: `Deleted ${recordsDeleted} overtime record(s) from this monthly data log.` });
+});
+
+export const deleteDataSheetDepartment = asyncHandler(async (req, res) => {
+  requirePrimaryAdmin(req);
+  const year = Number(req.params.year); const month = Number(req.params.month);
+  const { departmentId } = req.params;
+  if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 13 || !mongoose.isValidObjectId(departmentId)) throw new AppError('Invalid Ethiopian period or department.');
+  const recordsDeleted = await permanentlyDeleteOvertimeLogs({ ethiopianYear: year, ethiopianMonth: month, department: departmentId }, req.user, 'DataSheetDepartment', { year, month, departmentId });
+  res.json({ success: true, recordsDeleted, message: `Deleted ${recordsDeleted} overtime record(s) for this department from the selected monthly log.` });
+});
+
+export const deleteDataSheetEmployee = asyncHandler(async (req, res) => {
+  requirePrimaryAdmin(req);
+  const year = Number(req.params.year); const month = Number(req.params.month);
+  const { departmentId, employeeId } = req.params;
+  if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 13 || !mongoose.isValidObjectId(departmentId) || !mongoose.isValidObjectId(employeeId)) throw new AppError('Invalid Ethiopian period, department or employee.');
+  const recordsDeleted = await permanentlyDeleteOvertimeLogs({ ethiopianYear: year, ethiopianMonth: month, department: departmentId, employee: employeeId }, req.user, 'DataSheetEmployee', { year, month, departmentId, employeeId });
+  res.json({ success: true, recordsDeleted, message: `Deleted ${recordsDeleted} overtime record(s) for this employee from the selected department and monthly log. The employee account/profile was not deleted.` });
 });
 
 export const deleteDataSheetYear = asyncHandler(async (req, res) => {

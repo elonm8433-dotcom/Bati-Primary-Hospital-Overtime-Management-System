@@ -76,3 +76,12 @@
 ## Primary Admin Data Sheet archive
 
 The Primary Admin has a Data Sheet page that organizes overtime records by Ethiopian year and month. Year sheets and month logs appear dynamically from saved overtime records; months with no records are not created. Pagume is represented as month 13. Each monthly log groups its overtime records by department. The Primary Admin may permanently delete a monthly log or an entire year's data. Deletion removes the overtime records and associated submission history, notifications and sign-check entries, so those records are no longer available in system reports. Export and safely store any required data before deleting it. Employee deletion is possible after all monthly overtime records and their history have been deleted, subject to the existing linked-user restriction.
+
+
+### Primary-admin monthly Data Sheet deletion controls
+- Within a selected Ethiopian monthly log, the Primary Admin can permanently delete all overtime records for one department, or only one employee's overtime records within that department and month.
+- Scoped deletions also remove matching overtime history, notifications, and sign-check data, and are reflected in reports and the monthly archive. Other departments and months are preserved. The employee master profile and linked user account are not deleted.
+- Each scoped deletion requires an explicit browser confirmation.
+
+### Employee department navigation
+- Selecting a department quick-navigation button filters the employee list to that department and smoothly scrolls the page to the employee list.
