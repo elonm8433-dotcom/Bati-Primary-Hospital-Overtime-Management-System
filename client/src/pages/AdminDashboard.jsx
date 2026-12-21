@@ -253,6 +253,7 @@ function UsersPage({ data, onReload }) {
 
 function SystemSettingsPage({ data, onReload }) {
   const [enabled, setEnabled] = useState(Boolean(data.bulkExcelEnabled));
+  const [pdfEnabled, setPdfEnabled] = useState(data.pdfDownloadEnabled !== false);
   const [search, setSearch] = useState('');
   const [employeeId, setEmployeeId] = useState('');
   const [year, setYear] = useState(today().year);
@@ -260,11 +261,22 @@ function SystemSettingsPage({ data, onReload }) {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => setEnabled(Boolean(data.bulkExcelEnabled)), [data.bulkExcelEnabled]);
+  useEffect(() => setPdfEnabled(data.pdfDownloadEnabled !== false), [data.pdfDownloadEnabled]);
   const matches = data.employees.filter((e) => `${e.fullName} ${e.department?.name || ''} ${e._id}`.toLowerCase().includes(search.toLowerCase()));
   const saveSetting = async () => {
     setBusy(true); setMessage('');
     try { await api('/settings/bulk-excel', { method: 'PUT', body: { enabled } }); await onReload(); setMessage(`Department Excel upload is now ${enabled ? 'enabled' : 'disabled'}.`); }
     catch (e) { setMessage(e.message); } finally { setBusy(false); }
+  };
+  const togglePdfSetting = async () => {
+    const nextEnabled = !pdfEnabled;
+    setBusy(true); setMessage('');
+    try {
+      await api('/settings/pdf-download', { method: 'PUT', body: { enabled: nextEnabled } });
+      setPdfEnabled(nextEnabled);
+      await onReload();
+      setMessage(`Department user PDF downloads are now ${nextEnabled ? 'enabled' : 'disabled'}.`);
+    } catch (e) { setMessage(e.message); } finally { setBusy(false); }
   };
   const resetCount = async () => {
     if (!employeeId) return;
@@ -277,6 +289,10 @@ function SystemSettingsPage({ data, onReload }) {
       <p className="help-text">Enable or disable monthly Excel template download and upload for all department accounts.</p>
       <div className="settings-toggle-row"><div><b>Department Excel upload</b><span>{enabled ? 'Enabled — department users can download and upload templates.' : 'Disabled — department users cannot use Excel upload.'}</span></div><label className="settings-switch"><input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /><span /></label></div>
       <div className="button-row"><Button disabled={busy || enabled === Boolean(data.bulkExcelEnabled)} onClick={saveSetting}>{busy ? 'Saving…' : 'Save Excel setting'}</Button></div>
+    </Panel>
+    <Panel title="Department user PDF download control">
+      <p className="help-text">Control whether department users can see and download the approved monthly PDF report. When disabled, the PDF download button is hidden and direct download requests are blocked.</p>
+      <div className="settings-toggle-row"><div><b>User PDF download</b><span>{pdfEnabled ? 'Enabled — department users can see the PDF download button when their monthly report is approved.' : 'Disabled — department users cannot see or download the PDF report.'}</span></div><Button disabled={busy} variant={pdfEnabled ? 'danger' : 'success'} onClick={togglePdfSetting}>{pdfEnabled ? 'Disable user PDF download' : 'Enable user PDF download'}</Button></div>
     </Panel>
     <Panel title="Reset monthly submission count">
       <p className="help-text">Search for an employee, select the Ethiopian year and month, then reset that employee's submission count for the selected month.</p>
@@ -462,7 +478,12 @@ function AdminEntryPage() {
     if (!departmentId || !file) { setMessage('Select a department and completed Excel workbook.'); return; }
     const formData = new FormData(); formData.append('file', file); formData.append('year', period.year); formData.append('month', period.month); formData.append('departmentId', departmentId);
     setBusy(true); setMessage('');
-    try { const result = await api('/overtime/import', { method: 'POST', body: formData }); setMessage(`${result.data.imported} row(s) imported and saved as APPROVED. ${money(result.data.totalHours)} / ${money(result.data.departmentLimit)} actual hours.`); setFile(null); await loadRecords(); }
+    try {
+      const result = await api('/overtime/import', { method: 'POST', body: formData });
+      const skipped = result.data.rejected || [];
+      setMessage(`${result.data.imported} row(s) imported and saved as APPROVED. ${result.data.rejectedCount || 0} employee row(s) rejected because the monthly data was already approved. ${money(result.data.totalHours)} / ${money(result.data.departmentLimit)} actual hours.${skipped.length ? `\nRejected rows:\n${skipped.join('\n')}` : ''}`);
+      setFile(null); await loadRecords();
+    }
     catch (e) { setMessage(e.message); }
     finally { setBusy(false); }
   };

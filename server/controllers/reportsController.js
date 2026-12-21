@@ -4,6 +4,7 @@ import AppError from '../utils/AppError.js';
 import { getMonthlyDepartmentSummary, getAdminReportRows, getPrintReportSections } from '../services/reportService.js';
 import { createMonthlyReportXlsx, createDepartmentApprovedPdf, createAllEmployeePaymentXlsx } from '../services/exportService.js';
 import { audit } from '../services/auditService.js';
+import { getSetting } from '../config/defaultSettings.js';
 
 function validatePeriod(year, month) {
   const y = Number(year), m = Number(month);
@@ -51,6 +52,7 @@ export const downloadAllEmployeePayment = asyncHandler(async (req, res) => {
 
 export const downloadApprovedPdf = asyncHandler(async (req, res) => {
   if (req.user.role !== 'DEPARTMENT') throw new AppError('Department access is required.', 403);
+  if (!(await getSetting('PDF_DOWNLOAD_ENABLED', true))) throw new AppError('PDF download has been disabled by the administrator.');
   const { year, month } = validatePeriod(req.query.year, req.query.month);
   const departmentId = req.user.department;
   const relevantRecords = await OvertimeRecord.find({

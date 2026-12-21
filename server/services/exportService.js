@@ -2,6 +2,7 @@ import ExcelJS from 'exceljs';
 import PDFDocument from 'pdfkit';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { getPrintReportSections, getAllEmployeePaymentRows } from './reportService.js';
 import { ETHIOPIAN_MONTHS } from '../../shared/constants/overtime.js';
 import AppError from '../utils/AppError.js';
@@ -245,8 +246,16 @@ export async function createAllEmployeePaymentXlsx(year, month) {
 }
 
 function findPdfFont() {
+  const serviceDirectory = path.dirname(fileURLToPath(import.meta.url));
+  const serverDirectory = path.resolve(serviceDirectory, '..');
+  const configuredFont = process.env.PDF_FONT_PATH
+    ? (path.isAbsolute(process.env.PDF_FONT_PATH) ? process.env.PDF_FONT_PATH : path.resolve(serverDirectory, process.env.PDF_FONT_PATH))
+    : null;
   const candidates = [
-    process.env.PDF_FONT_PATH,
+    configuredFont,
+    path.join(serverDirectory, 'fonts', 'NotoSansEthiopic-Regular.ttf'),
+    path.resolve(process.cwd(), 'server', 'fonts', 'NotoSansEthiopic-Regular.ttf'),
+    path.resolve(process.cwd(), 'fonts', 'NotoSansEthiopic-Regular.ttf'),
     'C:\\Windows\\Fonts\\nyala.ttf',
     'C:\\Windows\\Fonts\\ebrima.ttf',
     'C:\\Windows\\Fonts\\NotoSansEthiopic-Regular.ttf',
@@ -262,7 +271,7 @@ export async function createDepartmentApprovedPdf(year, month, departmentId) {
   const chunks = [];
   const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 15, bufferPages: true, autoFirstPage: true });
   const fontPath = findPdfFont();
-  if (!fontPath) throw new AppError('An Ethiopic font is required to generate the Amharic PDF correctly. Set PDF_FONT_PATH in server/.env to a font such as C:/Windows/Fonts/nyala.ttf or C:/Windows/Fonts/ebrima.ttf.', 500);
+  if (!fontPath) throw new AppError('The bundled Ethiopic PDF font could not be found. Check that server/fonts/NotoSansEthiopic-Regular.ttf is included in the deployment.', 500);
   doc.font(fontPath);
   doc.on('data', (chunk) => chunks.push(chunk));
   const pageWidth = doc.page.width - 30;

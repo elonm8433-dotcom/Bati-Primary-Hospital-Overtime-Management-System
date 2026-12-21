@@ -1,6 +1,6 @@
 import ExcelJS from 'exceljs';
 import { Department, Employee, Holiday, OvertimeRecord, OvertimeHistory, SystemSetting } from '../models/index.js';
-import { calculateOvertime, normalizeInputs, hasAnyOvertime, hasOnCall } from '../../shared/calculations/overtime.js';
+import { calculateOvertime, normalizeInputs, hasOnCall } from '../../shared/calculations/overtime.js';
 import { monthlyDepartmentLimit, registeredHolidayCount } from '../../shared/calculations/ethiopianCalendar.js';
 import { OVERTIME_KEYS, MAX_SUBMISSIONS } from '../../shared/constants/overtime.js';
 import { audit } from './auditService.js';
@@ -71,12 +71,18 @@ export async function importOvertimeWorkbook({ user, buffer, year, month, depart
   const seen = new Set();
   const prepared = [];
   const errors = [];
+  const approvedRejected = [];
 
   for (const row of parsedRows) {
     const employee = employeeById.get(row.employeeId);
     if (!employee) { errors.push(`Row ${row.line}: employee ID is not an active employee in the selected department.`); continue; }
     if (seen.has(row.employeeId)) { errors.push(`Row ${row.line}: duplicate employee row.`); continue; }
     seen.add(row.employeeId);
+    const old = oldByEmployee.get(row.employeeId) || null;
+    if (old?.status === 'APPROVED') {
+      approvedRejected.push(`Row ${row.line}: ${employee.fullName} — REJECTED: data already approved; this employee was not uploaded.`);
+      continue;
+    }
     if (row.name !== employee.fullName) errors.push(`Row ${row.line}: employee name differs from the registered name. Contact the administrator for name changes.`);
     if (!Number.isFinite(row.salary) || Math.abs(row.salary - employee.monthlySalary) > 0.001) errors.push(`Row ${row.line}: salary differs from the registered salary. Contact the administrator for salary changes.`);
     let inputs;
@@ -85,9 +91,7 @@ export async function importOvertimeWorkbook({ user, buffer, year, month, depart
     if (!admin && department.workMode === 'DUTY' && hasOnCall(inputs)) {
       errors.push(`Row ${row.line}: on-call fields are disabled for this on-duty department.`); continue;
     }
-    const old = oldByEmployee.get(row.employeeId) || null;
-    if (!hasAnyOvertime(inputs) && !old) continue;
-    if (old?.status === 'APPROVED') { errors.push(`Row ${row.line}: this employee record is already approved and locked.`); continue; }
+    // Keep zero-value rows: an employee with no overtime is still part of this month's upload and receives a submission record.
     const submissionCount = Number(old?.submissionCount || 0);
     if (submissionCount >= MAX_SUBMISSIONS) { errors.push(`Row ${row.line}: the employee has already used all three submissions. Ask the administrator to reset the trial count.`); continue; }
     const invalidHoliday = ['HolidayDay', 'HolidayNight', 'HolidayDayOnCall', 'HolidayNightOnCall'].some((key) => inputs[key] > holidayCount);
@@ -96,8 +100,8 @@ export async function importOvertimeWorkbook({ user, buffer, year, month, depart
     prepared.push({ employee, old, inputs, calculation, submissionCount });
   }
 
-  if (errors.length) throw new AppError(`The entire Excel file was rejected. Correct these issues and upload again:\n${errors.join('\n')}`, 422, errors);
-  if (!prepared.length) throw new AppError('No valid employee overtime rows were found.');
+  if (errors.length) throw new AppError(`The Excel file contains invalid rows. Correct these issues and upload again:\n${errors.join('\n')}`, 422, errors);
+  if (!prepared.length && !approvedRejected.length) throw new AppError('No valid employee overtime rows were found.');
 
   const proposedIds = new Set(prepared.map((item) => String(item.employee._id)));
   const otherHours = oldRecords
@@ -106,7 +110,7 @@ export async function importOvertimeWorkbook({ user, buffer, year, month, depart
   const proposedHours = prepared.reduce((sum, item) => sum + item.calculation.actualHours, 0);
   const cap = monthlyDepartmentLimit(year, month, holidays, department.coverageEmployees);
   const totalHours = otherHours + proposedHours;
-  if (totalHours > cap.departmentLimit + 0.000001) {
+  if (proposedHours > 0 && totalHours > cap.departmentLimit + 0.000001) {
     throw new AppError(`The entire Excel file was rejected because the department monthly limit would be exceeded (${totalHours.toFixed(2)} / ${cap.departmentLimit.toFixed(2)} hours).`);
   }
 
@@ -132,14 +136,14 @@ export async function importOvertimeWorkbook({ user, buffer, year, month, depart
     return { filter, newFields, old, employee };
   });
 
-  await OvertimeRecord.bulkWrite(operations.map(({ filter, newFields }) => ({
+  if (operations.length) await OvertimeRecord.bulkWrite(operations.map(({ filter, newFields }) => ({
     updateOne: { filter, update: { $set: newFields, $setOnInsert: { createdAt: now } }, upsert: true }
   })), { ordered: true });
 
-  const savedRecords = await OvertimeRecord.find({
+  const savedRecords = prepared.length ? await OvertimeRecord.find({
     department: department._id, ethiopianYear: year, ethiopianMonth: month,
     employee: { $in: prepared.map((x) => x.employee._id) }, isVisitor: false
-  });
+  }) : [];
   const recordByEmployee = new Map(savedRecords.map((record) => [String(record.employee), record]));
   const historyItems = operations.map(({ old, employee, newFields }) => {
     const saved = recordByEmployee.get(String(employee._id));
@@ -150,9 +154,13 @@ export async function importOvertimeWorkbook({ user, buffer, year, month, depart
       changedBy: user._id, changedByUsername: user.username
     };
   });
-  await OvertimeHistory.insertMany(historyItems);
-  await audit(user, admin ? 'ADMIN_BULK_IMPORT' : 'BULK_EXCEL_IMPORT', 'OvertimeRecord', department._id, { year, month, employees: prepared.length, totalHours });
-  return { ok: true, imported: prepared.length, totalHours, departmentLimit: cap.departmentLimit, status: admin ? 'APPROVED' : 'SUBMITTED' };
+  if (historyItems.length) await OvertimeHistory.insertMany(historyItems);
+  await audit(user, admin ? 'ADMIN_BULK_IMPORT' : 'BULK_EXCEL_IMPORT', 'OvertimeRecord', department._id, { year, month, employees: prepared.length, approvedSkipped: approvedRejected.length, totalHours });
+  return {
+    ok: true, imported: prepared.length, rejectedCount: approvedRejected.length,
+    rejected: approvedRejected, totalHours, departmentLimit: cap.departmentLimit,
+    status: admin ? 'APPROVED' : 'SUBMITTED'
+  };
 }
 
 export async function createOvertimeTemplateBuffer(department, employees, year, month, admin = false) {

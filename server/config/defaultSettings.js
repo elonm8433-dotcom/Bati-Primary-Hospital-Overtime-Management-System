@@ -10,6 +10,7 @@ const DEFAULTS = [
   ['CURRENCY', 'ETB', 'Payment currency'],
   ['CALENDAR', 'ETHIOPIAN', 'Calendar used by the application'],
   ['BULK_EXCEL_ENABLED', true, 'Allow department Excel template download and upload'],
+  ['PDF_DOWNLOAD_ENABLED', true, 'Allow department users to download approved monthly PDF reports'],
   ['PRIMARY_ADMIN_ID', '', 'Protected first administrator']
 ];
 

@@ -45,7 +45,7 @@ export async function downloadFile(path, fileName, options = {}) {
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 10000);
   return { success: true };
 }
 

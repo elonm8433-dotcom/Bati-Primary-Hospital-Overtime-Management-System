@@ -11,12 +11,13 @@ const bool = (value) => value === true || String(value).toLowerCase() === 'true'
 const isPrimary = (user) => Boolean(user.isPrimaryAdmin);
 
 export const getDashboard = asyncHandler(async (req, res) => {
-  const [departments, employees, users, records, bulkExcelEnabled] = await Promise.all([
+  const [departments, employees, users, records, bulkExcelEnabled, pdfDownloadEnabled] = await Promise.all([
     Department.find().sort({ name: 1 }).lean(),
     Employee.find().populate('department', 'name').sort({ fullName: 1 }).lean(),
     User.find().populate('department', 'name').select('-passwordHash').sort({ username: 1 }).lean(),
     OvertimeRecord.find().populate('department homeDepartment', 'name').sort({ updatedAt: -1 }).limit(5000).lean(),
-    getSetting('BULK_EXCEL_ENABLED', true)
+    getSetting('BULK_EXCEL_ENABLED', true),
+    getSetting('PDF_DOWNLOAD_ENABLED', true)
   ]);
   const active = (rows) => rows.filter((x) => x.status === 'ACTIVE').length;
   const pending = records.filter((r) => r.status === 'SUBMITTED');
@@ -35,7 +36,7 @@ export const getDashboard = asyncHandler(async (req, res) => {
       pendingPayment: pending.reduce((s, r) => s + r.totalPayment, 0),
       approvedPayment: approved.reduce((s, r) => s + r.totalPayment, 0)
     },
-    bulkExcelEnabled: bool(bulkExcelEnabled), isPrimaryAdmin: req.user.isPrimaryAdmin,
+    bulkExcelEnabled: bool(bulkExcelEnabled), pdfDownloadEnabled: bool(pdfDownloadEnabled), isPrimaryAdmin: req.user.isPrimaryAdmin,
     recentRecords: records.slice(0, 8).map((r) => ({ ...r, departmentName: r.department?.name || '', homeDepartmentName: r.homeDepartment?.name || '' }))
   } });
 });
@@ -294,6 +295,16 @@ export const updateBulkExcelSetting = asyncHandler(async (req, res) => {
   const verified = await getSetting('BULK_EXCEL_ENABLED', false);
   if (Boolean(verified) !== enabled) throw new AppError('System setting read-back did not match the requested value.', 500);
   await audit(req.user, 'SET_BULK_EXCEL', 'SystemSetting', 'BULK_EXCEL_ENABLED', { enabled });
+  res.json({ success: true, enabled: Boolean(verified), verified: true });
+});
+
+
+export const updatePdfDownloadSetting = asyncHandler(async (req, res) => {
+  const enabled = req.body.enabled === true || String(req.body.enabled).toLowerCase() === 'true';
+  await setSetting('PDF_DOWNLOAD_ENABLED', enabled, req.user._id, 'Allow department users to download approved monthly PDF reports');
+  const verified = await getSetting('PDF_DOWNLOAD_ENABLED', false);
+  if (Boolean(verified) !== enabled) throw new AppError('PDF download setting read-back did not match the requested value.', 500);
+  await audit(req.user, 'SET_PDF_DOWNLOAD', 'SystemSetting', 'PDF_DOWNLOAD_ENABLED', { enabled });
   res.json({ success: true, enabled: Boolean(verified), verified: true });
 });
 

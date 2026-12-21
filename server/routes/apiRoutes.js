@@ -36,6 +36,7 @@ router.post('/holidays', allowRoles('ADMIN'), admin.addHoliday);
 router.patch('/holidays/:id', allowRoles('ADMIN'), admin.updateHoliday);
 router.delete('/holidays/:id', allowRoles('ADMIN'), admin.deleteHoliday);
 router.put('/settings/bulk-excel', allowRoles('ADMIN'), admin.updateBulkExcelSetting);
+router.put('/settings/pdf-download', allowRoles('ADMIN'), admin.updatePdfDownloadSetting);
 
 // Shared overtime, department user workflow, approvals and history.
 router.get('/overtime/entry-context', allowRoles('DEPARTMENT'), overtime.entryContext);
@@ -71,8 +72,10 @@ router.get('/reviewer/overview', allowRoles('ADMIN', 'REVIEWER'), reviewer.overv
 // User-specific record list and live setting status.
 router.get('/department/records', allowRoles('DEPARTMENT'), overtime.getOwnStatus);
 router.get('/features', asyncHandler(async (req, res) => {
-  const enabled = await getSetting('BULK_EXCEL_ENABLED', true);
-  res.json({ success: true, bulkExcelEnabled: Boolean(enabled) });
+  const [enabled, pdfDownloadEnabled] = await Promise.all([
+    getSetting('BULK_EXCEL_ENABLED', true), getSetting('PDF_DOWNLOAD_ENABLED', true)
+  ]);
+  res.json({ success: true, bulkExcelEnabled: Boolean(enabled), pdfDownloadEnabled: Boolean(pdfDownloadEnabled) });
 }));
 
 export default router;

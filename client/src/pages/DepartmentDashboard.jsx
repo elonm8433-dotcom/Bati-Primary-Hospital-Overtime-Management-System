@@ -14,6 +14,7 @@ export default function DepartmentDashboard({ user, onChangePassword }) {
   const [context, setContext] = useState(null);
   const [visitorAccess, setVisitorAccess] = useState({ enabled: false, departments: [] });
   const [bulkExcelEnabled, setBulkExcelEnabled] = useState(false);
+  const [pdfDownloadEnabled, setPdfDownloadEnabled] = useState(true);
   const [employeeId, setEmployeeId] = useState(user.employeeId || '');
   const [inputs, setInputs] = useState(emptyInputs());
   const [visitorMode, setVisitorMode] = useState(false);
@@ -47,6 +48,7 @@ export default function DepartmentDashboard({ user, onChangePassword }) {
       setContext(entry.data);
       setVisitorAccess(visitor.data || visitor);
       setBulkExcelEnabled(Boolean(entry.data.bulkExcelEnabled && features.bulkExcelEnabled));
+      setPdfDownloadEnabled(Boolean(features.pdfDownloadEnabled));
       setEmployeeId((old) => entry.data.employees.some((e) => String(e.id) === String(old)) ? old : (entry.data.currentEmployeeId || ''));
     } catch (error) {
       setContext(null); setMessage(error.message); setMessageType('error');
@@ -104,7 +106,9 @@ export default function DepartmentDashboard({ user, onChangePassword }) {
     setBusy(true); setMessage('');
     try {
       const result = await api('/overtime/import', { method: 'POST', body });
-      setMessage(`Excel import completed. ${result.data.imported ?? 0} record(s) imported.`); setMessageType('success'); setFile(null); await loadContext(false);
+      const skipped = result.data.rejected || [];
+      setMessage(`Excel import completed. ${result.data.imported ?? 0} employee record(s) submitted. ${result.data.rejectedCount || 0} employee record(s) rejected because the monthly data was already approved.${skipped.length ? `\nRejected rows:\n${skipped.join('\n')}` : ''}`);
+      setMessageType('success'); setFile(null); await loadContext(false);
     } catch (error) { setMessage(error.message); setMessageType('error'); }
     finally { setBusy(false); }
   };
@@ -144,7 +148,6 @@ export default function DepartmentDashboard({ user, onChangePassword }) {
         <StatCard label="Current entered actual hours" value={`${money(context.calendar.currentActualHours)} h`} />
         <StatCard label="Remaining actual hours" value={`${money(context.calendar.remainingHours)} h`} />
       </div>}
-      <div className="button-row"><Button variant="secondary" onClick={() => loadContext()} disabled={loading}>Refresh selected month</Button></div>
     </Panel>
 
     {(tab === 'entry' || tab === 'visitor') && <Panel title={visitorMode ? 'Add Visitor Overtime / የጎብኚ ሰራተኛ' : 'የሰራተኛ ትርፍ ሰዓት ማስገቢያ'}>
@@ -175,7 +178,7 @@ export default function DepartmentDashboard({ user, onChangePassword }) {
     {tab === 'report' && <>
       <div className="stats-grid"><StatCard label="Records in selected month" value={relevantRecords.length} /><StatCard label="Pending" value={pendingCount} /><StatCard label="Rejected" value={rejectedCount} /><StatCard label="Approved payment" value={`${money(relevantRecords.filter((r) => r.status === 'APPROVED').reduce((s, r) => s + Number(r.totalPayment || 0), 0))} ETB`} /></div>
       {relevantRecords.filter((r) => r.adminNotification || r.rejectionReason).length > 0 && <Panel title="Administrator notifications and corrections">{relevantRecords.filter((r) => r.adminNotification || r.rejectionReason).map((r) => <div className="notification-card" key={r.id}><b>{r.employeeName}</b><div>{r.adminNotification || r.rejectionReason}</div><small>{r.adminNotification ? 'Administrator notification' : 'Rejection reason'} · {r.status}</small></div>)}</Panel>}
-      <Panel title="የወር ትርፍ ሰዓት ሪፖርት / Department report" actions={<div className="button-row"><Button variant="secondary" onClick={() => loadContext()}>Refresh report</Button><Button disabled={!pdfReady} onClick={downloadPdf}>Download approved monthly PDF</Button></div>}>
+      <Panel title="የወር ትርፍ ሰዓት ሪፖርት / Department report" actions={pdfDownloadEnabled ? <Button disabled={!pdfReady} onClick={downloadPdf}>Download approved monthly PDF</Button> : null}>
         <p className="help-text">Visitor entries are shown separately from regular entries. Status updates after administrator approval or rejection. Approved records are locked from department-user editing.</p>
         <DataTable columns={[
           { key: 'employeeName', label: 'Employee' },
@@ -186,7 +189,7 @@ export default function DepartmentDashboard({ user, onChangePassword }) {
           { key: 'submissionCount', label: 'Submissions', render: (r) => `${r.submissionCount}/3` },
           { key: 'status', label: 'Status', render: (r) => <StatusPill status={r.status} /> }
         ]} rows={currentRecordsForDepartment} empty="No overtime records for this Ethiopian month." />
-        {nonzeroRecords.length > 0 && !pdfReady && <Notice type="warning">The PDF becomes available after all applicable nonzero overtime records for this month have been approved.</Notice>}
+        {pdfDownloadEnabled && nonzeroRecords.length > 0 && !pdfReady && <Notice type="warning">The PDF becomes available after all applicable nonzero overtime records for this month have been approved.</Notice>}
       </Panel>
     </>}
 
