@@ -1,8 +1,9 @@
+
 {
   "version": 2,
   "functions": {
     "index.js": {
-      "includeFiles": ["server/fonts/**"]
+      "includeFiles": "server/fonts/**"
     }
   }
 }
