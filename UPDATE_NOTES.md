@@ -49,3 +49,14 @@ A complete Amharic/English language selector is not included in this update. The
 - Added the stable production URL `https://bati-primary-hospital-overtime-mana-navy.vercel.app` to the explicit CORS allowlist. Preview deployment matching remains enabled.
 
 - Vercel Express serves generated files in `public/` automatically through its CDN; `public/` is not set as the Output Directory. The Express function only explicitly includes the PDF font files.
+
+## Primary administrator Data Sheet archive and admin navigation update
+
+- Added a **Data Sheet** page visible only to the Primary Admin account. The server independently enforces this permission for every archive endpoint.
+- Ethiopian year sheets and their month logs are generated from actual overtime records. Empty months are not created; Pagume (ጳጉሜ) is month 13.
+- Each month log displays all overtime records grouped by department, including employee snapshot, approval status, hours, payment and entering username.
+- Primary Admin can permanently delete one month log or an entire Ethiopian year. Associated overtime records, submission history, notifications and sign-check rows are deleted. Because reports read from the same overtime records collection, deleted rows no longer appear in reports. Download and preserve required records before deletion; this action cannot be undone.
+- Employee deletion becomes available again after the employee's overtime records and their histories have been removed from all monthly logs, provided the employee is not still linked to a user account.
+- Added a collapse/expand control for the Admin sidebar on desktop and tablet as well as the existing mobile behavior.
+- Changed the Employee page department selector to a non-sticky, two-column grid at all screen sizes. It remains fully scrollable even when a department is selected.
+- The Vercel configuration (`vercel.json`), Vercel entrypoint (`index.js`), and CORS setup (`server/app.js`) were kept unchanged from the V6 deployment-fix baseline.

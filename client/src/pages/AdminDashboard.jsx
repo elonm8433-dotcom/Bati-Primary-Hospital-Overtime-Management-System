@@ -17,6 +17,7 @@ const statusText = (status) => status === 'SUBMITTED' ? 'PENDING' : status;
 export default function AdminDashboard({ user, onLogout, onChangePassword, onRefresh }) {
   const [tab, setTab] = useState('overview');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(false);
   const [dashboard, setDashboard] = useState(null);
   const [error, setError] = useState('');
   const reload = async () => {
@@ -27,15 +28,16 @@ export default function AdminDashboard({ user, onLogout, onChangePassword, onRef
   useEffect(() => { reload().catch((e) => setError(e.message)); }, []);
   const tabs = [
     ['overview', 'Overview', '⌂'], ['departments', 'Departments', '▦'], ['employees', 'Employees', '♙'], ['users', 'Users', '♧'],
-    ['holidays', 'Holiday calendar', '▣'], ['reports', 'Reports & approvals', '▤'], ['entry', 'Admin data entry', '✎'], ['signcheck', 'Sign check', '✓'], ['settings', 'System settings', '⚙']
+    ['holidays', 'Holiday calendar', '▣'], ['reports', 'Reports & approvals', '▤'], ['entry', 'Admin data entry', '✎'], ['signcheck', 'Sign check', '✓'], ['settings', 'System settings', '⚙'],
+    ...(user.isPrimaryAdmin ? [['datasheet', 'Data Sheet', '▤']] : [])
   ];
   if (!dashboard && !error) return <div className="page-shell"><Panel><Loading label="Loading administrator dashboard…" /></Panel></div>;
-  return <div className={`admin-layout ${mobileNavOpen ? 'admin-nav-expanded' : ''}`}>
+  return <div className={`admin-layout ${mobileNavOpen ? 'admin-nav-expanded' : ''} ${desktopSidebarCollapsed ? 'admin-sidebar-collapsed' : ''}`}>
     <aside className="admin-sidebar">
       <div className="admin-sidebar-brand">
         <span className="admin-brand-mark">BH</span>
         <span className="admin-brand-copy"><strong>BATI HOSPITAL</strong><small>ADMIN CONTROL</small></span>
-        <button className="admin-nav-toggle" type="button" aria-label="Expand or collapse sidebar" onClick={() => setMobileNavOpen((open) => !open)}>☰</button>
+        <button className="admin-nav-toggle" type="button" aria-label="Expand or collapse sidebar" title="Collapse or expand menu" onClick={() => { if (window.matchMedia('(max-width: 760px)').matches) setMobileNavOpen((open) => !open); else setDesktopSidebarCollapsed((collapsed) => !collapsed); }}>☰</button>
       </div>
       <nav className="admin-nav" aria-label="Administrator navigation">
         {tabs.map(([key, label, icon]) => <button key={key} type="button" title={label} aria-label={label} className={tab === key ? 'active' : ''} onClick={() => { setTab(key); setMobileNavOpen(false); }}>
@@ -60,6 +62,7 @@ export default function AdminDashboard({ user, onLogout, onChangePassword, onRef
       {tab === 'entry' && <AdminEntryPage />}
       {tab === 'signcheck' && <SignCheckPage departments={dashboard.departments.filter((d) => d.status === 'ACTIVE')} isAdmin isPrimaryAdmin={user.isPrimaryAdmin} />}
       {tab === 'settings' && <SystemSettingsPage data={dashboard} onReload={reload} />}
+      {tab === 'datasheet' && user.isPrimaryAdmin && <DataSheetPage onReload={reload} />}
     </>}
     </main>
   </div>;
@@ -199,6 +202,93 @@ function EmployeesPage({ data, onReload }) {
       </div>
       <p className="help-text">Employees with overtime history or a linked user account cannot be deleted. Set them inactive instead.</p>
     </Panel>
+  </>;
+}
+
+function DataSheetPage({ onReload }) {
+  const [sheets, setSheets] = useState([]);
+  const [selectedYear, setSelectedYear] = useState(null);
+  const [selectedMonth, setSelectedMonth] = useState(null);
+  const [records, setRecords] = useState([]);
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const loadSheets = async () => {
+    const result = await api('/admin/data-sheets');
+    setSheets(result.sheets || []);
+  };
+  useEffect(() => { loadSheets().catch((e) => setMessage(e.message)); }, []);
+  const openMonth = async (year, month) => {
+    setBusy(true); setMessage('');
+    try {
+      const result = await api(`/admin/data-sheets/${year}/${month}`);
+      setSelectedYear(year); setSelectedMonth(month); setRecords(result.records || []);
+    } catch (e) { setMessage(e.message); }
+    finally { setBusy(false); }
+  };
+  const deleteMonth = async () => {
+    if (!selectedYear || !selectedMonth) return;
+    const label = `${ETHIOPIAN_MONTHS[selectedMonth - 1]}-${selectedYear}`;
+    if (!window.confirm(`PERMANENTLY DELETE ${label}? All overtime records in this month will be removed from the system and reports. This cannot be undone. Make sure you have downloaded and safely stored the data.`)) return;
+    setBusy(true); setMessage('');
+    try {
+      const result = await api(`/admin/data-sheets/${selectedYear}/${selectedMonth}`, { method: 'DELETE' });
+      setMessage(result.message || 'Monthly data log deleted.'); setSelectedMonth(null); setRecords([]);
+      await loadSheets(); await onReload();
+    } catch (e) { setMessage(e.message); }
+    finally { setBusy(false); }
+  };
+  const deleteYear = async (year) => {
+    if (!window.confirm(`PERMANENTLY DELETE THE ENTIRE ${year} DATA SHEET? Every monthly overtime record for this year will be removed from the system and reports. This cannot be undone. Download and safely store the data first.`)) return;
+    setBusy(true); setMessage('');
+    try {
+      const result = await api(`/admin/data-sheets/${year}`, { method: 'DELETE' });
+      setMessage(result.message || `${year} data sheet deleted.`); setSelectedYear(null); setSelectedMonth(null); setRecords([]);
+      await loadSheets(); await onReload();
+    } catch (e) { setMessage(e.message); }
+    finally { setBusy(false); }
+  };
+  const departments = [...new Map(records.map((r) => [String(r.department?._id || r.department || 'unknown'), {
+    id: String(r.department?._id || r.department || 'unknown'), name: r.department?.name || 'Unassigned department'
+  }])).values()].sort((a, b) => a.name.localeCompare(b.name));
+  const selectedSheet = sheets.find((sheet) => sheet.year === selectedYear);
+  return <>
+    <Panel title="Primary Administrator · Data Sheet Archive">
+      <p className="help-text">Each Ethiopian year is a separate data sheet. A monthly log appears only when overtime records exist for that month. Pagume (ጳጉሜ) is treated as month 13. Deleting a log permanently removes its records, associated submission history, notifications and sign-check entries; deleted records no longer appear in reports.</p>
+      {message && <Notice type="info">{message}</Notice>}
+      {!sheets.length ? <div className="empty-state">No overtime data has been entered yet. Year sheets and monthly logs will appear automatically when records are saved.</div> : <div className="datasheet-year-grid">
+        {sheets.map((sheet) => <button key={sheet.year} type="button" className={`datasheet-year-card ${selectedYear === sheet.year ? 'active' : ''}`} onClick={() => { setSelectedYear(sheet.year); setSelectedMonth(null); setRecords([]); }}>
+          <strong>{sheet.year}</strong><span>{sheet.months.length} monthly log(s) · {sheet.recordCount} record(s)</span>
+        </button>)}
+      </div>}
+    </Panel>
+    {selectedSheet && <Panel title={`Data Sheet · Ethiopian year ${selectedYear}`}>
+      <div className="datasheet-month-grid">
+        {selectedSheet.months.map((item) => <button key={item.month} type="button" className={`datasheet-month-card ${selectedMonth === item.month ? 'active' : ''}`} onClick={() => openMonth(selectedYear, item.month)} disabled={busy}>
+          <strong>{ETHIOPIAN_MONTHS[item.month - 1]}-{selectedYear}</strong><span>{item.recordCount} record(s) · {item.departmentCount} department(s)</span>
+        </button>)}
+      </div>
+      <div className="button-row"><Button variant="danger" disabled={busy} onClick={() => deleteYear(selectedYear)}>Delete entire {selectedYear} data sheet</Button></div>
+    </Panel>}
+    {selectedMonth && <Panel title={`${ETHIOPIAN_MONTHS[selectedMonth - 1]}-${selectedYear} · Monthly data log`}>
+      <div className="datasheet-detail-summary"><span>{records.length} overtime record(s)</span><span>{departments.length} department(s)</span></div>
+      {departments.map((department) => {
+        const group = records.filter((r) => String(r.department?._id || r.department || 'unknown') === department.id);
+        return <section className="datasheet-department" key={department.id}>
+          <h3>{department.name} <span>{group.length} record(s)</span></h3>
+          <DataTable columns={[
+            { key: 'employeeNameSnapshot', label: 'Employee' },
+            { key: 'status', label: 'Status', render: (r) => <StatusPill status={r.status} /> },
+            { key: 'actualHours', label: 'Actual hours', render: (r) => money(r.actualHours) },
+            { key: 'weightedHours', label: 'Weighted hours', render: (r) => money(Number(r.weightedHours || 0) + Number(r.onCallWeightedHours || 0)) },
+            { key: 'totalPayment', label: 'Payment (ETB)', render: (r) => money(r.totalPayment) },
+            { key: 'createdByUsername', label: 'Entered by', render: (r) => r.createdByUsername || '—' }
+          ]} rows={group} />
+        </section>;
+      })}
+      <div className="button-row"><Button variant="danger" disabled={busy} onClick={deleteMonth}>Delete this monthly data log permanently</Button><Button variant="secondary" disabled={busy} onClick={() => { setSelectedMonth(null); setRecords([]); }}>Back to monthly logs</Button></div>
+      <p className="help-text">Permanent deletion cannot be reversed. Download and store the required report outside the system before deleting this log.</p>
+    </Panel>}
+    {busy && <Panel><Loading label="Processing data sheet…" /></Panel>}
   </>;
 }
 

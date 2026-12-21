@@ -72,3 +72,7 @@
 - `node --check` was run on all server, shared and test JavaScript files: passed.
 - All 11 React `.jsx` files were parsed/transpiled with the installed TypeScript JSX parser: passed. This is a syntax check, not a Vite bundle.
 - A Vite production build and live MongoDB/browser integration test were **not run** because npm dependency installation timed out in the execution environment and the dependencies were not available locally. Run `npm run install:all`, then `npm run build` on the Windows machine after extracting the ZIP.
+
+## Primary Admin Data Sheet archive
+
+The Primary Admin has a Data Sheet page that organizes overtime records by Ethiopian year and month. Year sheets and month logs appear dynamically from saved overtime records; months with no records are not created. Pagume is represented as month 13. Each monthly log groups its overtime records by department. The Primary Admin may permanently delete a monthly log or an entire year's data. Deletion removes the overtime records and associated submission history, notifications and sign-check entries, so those records are no longer available in system reports. Export and safely store any required data before deleting it. Employee deletion is possible after all monthly overtime records and their history have been deleted, subject to the existing linked-user restriction.

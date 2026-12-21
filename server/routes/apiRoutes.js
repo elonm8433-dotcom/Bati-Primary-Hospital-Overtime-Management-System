@@ -17,6 +17,10 @@ router.use(authenticate, requirePasswordChanged);
 // Administrative dashboard and account/organization management.
 router.get('/admin/dashboard', allowRoles('ADMIN'), admin.getDashboard);
 router.get('/admin/audit', allowRoles('ADMIN'), admin.getAuditLog);
+router.get('/admin/data-sheets', allowRoles('ADMIN'), admin.listDataSheets);
+router.get('/admin/data-sheets/:year/:month', allowRoles('ADMIN'), admin.getDataSheetMonth);
+router.delete('/admin/data-sheets/:year/:month', allowRoles('ADMIN'), admin.deleteDataSheetMonth);
+router.delete('/admin/data-sheets/:year', allowRoles('ADMIN'), admin.deleteDataSheetYear);
 router.get('/departments', allowRoles('ADMIN'), admin.listDepartments);
 router.post('/departments', allowRoles('ADMIN'), admin.createDepartment);
 router.patch('/departments/:id', allowRoles('ADMIN'), admin.updateDepartment);

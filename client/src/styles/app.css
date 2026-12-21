@@ -53,3 +53,34 @@
   .admin-nav-expanded{grid-template-columns:198px minmax(0,1fr)}
   .admin-main-top h2{font-size:17px}
 }
+
+/* Admin navigation can collapse on desktop, tablet and mobile. */
+.admin-nav-toggle{display:inline-flex;align-items:center;justify-content:center;flex:0 0 36px;width:36px;height:34px;border:1px solid #ffffff40;border-radius:8px;background:#ffffff12;color:#fff;font-size:18px;line-height:1}
+.admin-sidebar-collapsed{grid-template-columns:68px minmax(0,1fr)}
+.admin-sidebar-collapsed .admin-sidebar-brand{padding:14px 8px;justify-content:center;flex-direction:column;gap:9px}
+.admin-sidebar-collapsed .admin-brand-copy,.admin-sidebar-collapsed .admin-nav-label{display:none}
+.admin-sidebar-collapsed .admin-nav{padding:12px 6px}
+.admin-sidebar-collapsed .admin-nav button,.admin-sidebar-collapsed .admin-sidebar-footer button{justify-content:center;padding:11px 5px;gap:0}
+.admin-sidebar-collapsed .admin-sidebar-footer{padding:9px 6px}
+.admin-sidebar-collapsed .admin-nav-toggle{order:2}
+@media(min-width:761px){.admin-nav-toggle{display:inline-flex}}
+@media(max-width:760px){.admin-nav-toggle{display:inline-flex}.admin-sidebar-collapsed{grid-template-columns:52px minmax(0,1fr)}.admin-nav-expanded.admin-sidebar-collapsed{grid-template-columns:198px minmax(0,1fr)}.admin-nav-expanded .admin-sidebar-brand{flex-direction:row}.admin-nav-expanded .admin-nav-toggle{order:0}}
+
+/* Department selector is a normal two-column grid so every department remains scrollable. */
+.employee-groups-layout{grid-template-columns:minmax(0,1fr);gap:12px}
+.department-quick-nav{position:static;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;max-height:none;overflow:visible}
+.department-quick-title{grid-column:1/-1}
+.department-quick-button{min-width:0;min-height:42px}
+@media(max-width:800px){.employee-groups-layout{grid-template-columns:minmax(0,1fr)}.department-quick-nav{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Primary-admin data archive. */
+.datasheet-year-grid,.datasheet-month-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.datasheet-year-card,.datasheet-month-card{display:flex;flex-direction:column;align-items:flex-start;gap:6px;text-align:left;padding:15px;border:1px solid var(--line);border-radius:11px;background:#f8fafc;color:#17365d;min-width:0}
+.datasheet-year-card strong{font-size:20px}.datasheet-year-card span,.datasheet-month-card span{font-size:12px;color:var(--muted)}
+.datasheet-month-card strong{font-size:14px}.datasheet-year-card.active,.datasheet-month-card.active{border-color:#2463a6;background:#eaf2fb;box-shadow:inset 0 0 0 1px #2463a6}
+.datasheet-year-card:disabled,.datasheet-month-card:disabled{opacity:.6;cursor:wait}
+.datasheet-detail-summary{display:flex;gap:12px;flex-wrap:wrap;margin:4px 0 14px;color:var(--muted);font-size:12px;font-weight:700}
+.datasheet-department{margin:16px 0;padding:12px;border:1px solid var(--line);border-radius:11px;background:#fff}
+.datasheet-department h3{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 10px;color:var(--navy);font-size:15px}
+.datasheet-department h3 span{font-size:11px;color:var(--muted);font-weight:600}
+@media(max-width:520px){.datasheet-year-grid,.datasheet-month-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.datasheet-year-card,.datasheet-month-card{padding:11px}}

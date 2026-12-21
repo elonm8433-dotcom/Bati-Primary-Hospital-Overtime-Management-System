@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { Department, Employee, User, OvertimeRecord, OvertimeHistory, Holiday, OvertimeHistory as History, Notification } from '../models/index.js';
+import { Department, Employee, User, OvertimeRecord, OvertimeHistory, Holiday, OvertimeHistory as History, Notification, SignCheck } from '../models/index.js';
 import { getSetting, setSetting } from '../config/defaultSettings.js';
 import { hashPassword, validatePassword } from '../services/passwordService.js';
 import { audit } from '../services/auditService.js';
@@ -44,6 +44,76 @@ export const getDashboard = asyncHandler(async (req, res) => {
 export const listDepartments = asyncHandler(async (req, res) => {
   const departments = await Department.find().sort({ name: 1 }).lean();
   res.json({ success: true, departments });
+});
+
+// Primary-admin-only archive. Month logs are derived from real records, so an
+// empty month is never created and deleting a log removes it from all reports.
+function requirePrimaryAdmin(req) {
+  if (!req.user?.isPrimaryAdmin) throw new AppError('Only the primary administrator can access the Data Sheet.', 403);
+}
+
+export const listDataSheets = asyncHandler(async (req, res) => {
+  requirePrimaryAdmin(req);
+  const grouped = await OvertimeRecord.aggregate([
+    { $group: {
+      _id: { year: '$ethiopianYear', month: '$ethiopianMonth' },
+      recordCount: { $sum: 1 },
+      departmentIds: { $addToSet: '$department' },
+      employeeIds: { $addToSet: '$employee' }
+    } },
+    { $sort: { '_id.year': -1, '_id.month': 1 } }
+  ]);
+  const years = new Map();
+  for (const item of grouped) {
+    const year = Number(item._id.year);
+    if (!years.has(year)) years.set(year, { year, recordCount: 0, months: [] });
+    const sheet = years.get(year);
+    sheet.recordCount += item.recordCount;
+    sheet.months.push({ month: Number(item._id.month), recordCount: item.recordCount,
+      departmentCount: item.departmentIds.length, employeeCount: item.employeeIds.filter(Boolean).length });
+  }
+  res.json({ success: true, sheets: [...years.values()] });
+});
+
+export const getDataSheetMonth = asyncHandler(async (req, res) => {
+  requirePrimaryAdmin(req);
+  const year = Number(req.params.year); const month = Number(req.params.month);
+  if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 13) throw new AppError('Invalid Ethiopian year or month.');
+  const records = await OvertimeRecord.find({ ethiopianYear: year, ethiopianMonth: month })
+    .populate('department', 'name').populate('homeDepartment', 'name')
+    .sort({ 'department.name': 1, employeeNameSnapshot: 1 }).lean();
+  if (!records.length) throw new AppError('This monthly data log does not exist or has already been deleted.', 404);
+  res.json({ success: true, year, month, records });
+});
+
+async function permanentlyDeleteOvertimeLogs(filter, user, entity, details) {
+  const records = await OvertimeRecord.find(filter).select('_id').lean();
+  if (!records.length) throw new AppError('No overtime records were found for this data log.', 404);
+  const ids = records.map((record) => record._id);
+  await Promise.all([
+    OvertimeHistory.deleteMany({ record: { $in: ids } }),
+    Notification.deleteMany({ record: { $in: ids } }),
+    SignCheck.deleteMany({ ethiopianYear: filter.ethiopianYear, ...(filter.ethiopianMonth ? { ethiopianMonth: filter.ethiopianMonth } : {}) })
+  ]);
+  const result = await OvertimeRecord.deleteMany({ _id: { $in: ids } });
+  await audit(user, 'DELETE', entity, '', { ...details, recordsDeleted: result.deletedCount });
+  return result.deletedCount;
+}
+
+export const deleteDataSheetMonth = asyncHandler(async (req, res) => {
+  requirePrimaryAdmin(req);
+  const year = Number(req.params.year); const month = Number(req.params.month);
+  if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 13) throw new AppError('Invalid Ethiopian year or month.');
+  const recordsDeleted = await permanentlyDeleteOvertimeLogs({ ethiopianYear: year, ethiopianMonth: month }, req.user, 'DataSheetMonth', { year, month });
+  res.json({ success: true, recordsDeleted, message: `Deleted ${recordsDeleted} overtime record(s) from this monthly data log.` });
+});
+
+export const deleteDataSheetYear = asyncHandler(async (req, res) => {
+  requirePrimaryAdmin(req);
+  const year = Number(req.params.year);
+  if (!Number.isInteger(year) || year < 1900) throw new AppError('Invalid Ethiopian year.');
+  const recordsDeleted = await permanentlyDeleteOvertimeLogs({ ethiopianYear: year }, req.user, 'DataSheetYear', { year });
+  res.json({ success: true, recordsDeleted, message: `Deleted the ${year} data sheet and ${recordsDeleted} overtime record(s).` });
 });
 
 export const createDepartment = asyncHandler(async (req, res) => {
