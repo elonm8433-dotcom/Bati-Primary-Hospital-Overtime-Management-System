@@ -53,13 +53,18 @@ app.use(
       // Allow explicitly configured origins.
       const isConfiguredOrigin = allowedOrigins.includes(normalizedOrigin);
 
+      // Always allow the permanent public production domain.
+      const isProductionDomain =
+        normalizedOrigin ===
+        'https://bati-primary-hospital-overtime-mana-navy.vercel.app';
+
       // Allow preview deployments belonging to this Vercel project.
       const isVercelPreview =
         /^https:\/\/bati-primary-hospital-overtime-management-system-[a-z0-9]+\.vercel\.app$/.test(
           normalizedOrigin
         );
 
-      if (isConfiguredOrigin || isVercelPreview) {
+      if (isConfiguredOrigin || isProductionDomain || isVercelPreview) {
         console.log('CORS allowed:', normalizedOrigin);
         return callback(null, true);
       }

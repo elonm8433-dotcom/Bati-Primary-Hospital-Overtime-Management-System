@@ -41,3 +41,11 @@ A complete Amharic/English language selector is not included in this update. The
 - The `public/` folder is ignored by Git, so the Vercel build must generate it on every deployment.
 - The Express function and bundled PDF fonts configuration are retained.
 
+
+
+## Vercel deployment correction (v6)
+- Removed `outputDirectory: public` because the deployment entrypoint is the root Express `index.js`, not a JavaScript file inside `public`.
+- Kept the Vite build command and included `public/**` plus `server/fonts/**` in the Express function bundle so Express can serve frontend assets and PDF fonts.
+- Added the stable production URL `https://bati-primary-hospital-overtime-mana-navy.vercel.app` to the explicit CORS allowlist. Preview deployment matching remains enabled.
+
+- Vercel Express serves generated files in `public/` automatically through its CDN; `public/` is not set as the Output Directory. The Express function only explicitly includes the PDF font files.
