@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, downloadFile, queryString } from '../services/api.js';
-import { Button, DataTable, Field, Loading, Notice, Panel, StatusPill, StatCard } from '../components/UI.jsx';
+import { Button, DataTable, Field, Loading, Notice, Panel, StatusPill, StatCard, Modal } from '../components/UI.jsx';
 import { PeriodFields } from '../components/PeriodFields.jsx';
 import { OvertimeFields, emptyInputs } from '../components/OvertimeFields.jsx';
 import { gregorianToEthiopian, ethiopianMonthName } from '../../../shared/calculations/ethiopianCalendar.js';
 import { buildExcelImportMessage } from '../utils/excelImportMessage.js';
+import CalendarEntry from '../components/CalendarEntry.jsx';
 
 const today = () => gregorianToEthiopian(new Date(Date.UTC(new Date().getFullYear(), new Date().getMonth(), new Date().getDate())));
 const money = (value) => Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
@@ -22,13 +23,15 @@ export default function DepartmentDashboard({ user, onChangePassword }) {
   const [visitingDepartmentId, setVisitingDepartmentId] = useState('');
   const [visitorEmployeeId, setVisitorEmployeeId] = useState('');
   const [preview, setPreview] = useState(null);
-  const [confirmSubmission, setConfirmSubmission] = useState(false);
   const [tab, setTab] = useState('entry');
+  const [calendarMode, setCalendarMode] = useState(false);
   const [message, setMessage] = useState('');
   const [messageType, setMessageType] = useState('info');
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [file, setFile] = useState(null);
+  const [submitConfirmOpen, setSubmitConfirmOpen] = useState(false);
+  const entryNoticeRef = useRef(null);
 
   const selectedVisitorDepartment = visitorAccess.departments.find((d) => String(d.id) === String(visitingDepartmentId));
   const selectedEmployee = visitorMode
@@ -57,8 +60,22 @@ export default function DepartmentDashboard({ user, onChangePassword }) {
   }, [period.year, period.month]);
 
   useEffect(() => { loadContext(); }, [loadContext]);
+  useEffect(() => { if (message && tab === 'entry' && !calendarMode) entryNoticeRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, [message, tab, calendarMode]);
+  useEffect(() => {
+    if (!context || !employeeId || calendarMode || visitorMode) return;
+    const previous = context.allRecords?.find((record) => String(record.employeeId) === String(employeeId) && !record.isVisitor);
+    setInputs(previous && previous.status !== 'APPROVED' ? { ...emptyInputs(), ...(previous.inputs || {}) } : emptyInputs());
+    setPreview(null);
+  }, [context, employeeId, calendarMode, visitorMode]);
 
-  const clearForm = () => { setInputs(emptyInputs()); setPreview(null); setConfirmSubmission(false); };
+  const clearForm = () => { setInputs(emptyInputs()); setPreview(null); };
+  const selectManualEmployee = (nextId) => {
+    setEmployeeId(nextId); setPreview(null);
+    const previous = context?.allRecords?.find((record) => String(record.employeeId) === String(nextId) && !record.isVisitor);
+    // Approved records are locked: never expose their saved values in an editable form.
+    if (previous && previous.status !== 'APPROVED') setInputs({ ...emptyInputs(), ...(previous.inputs || {}) });
+    else setInputs(emptyInputs());
+  };
   const updateInput = (key, value) => { setInputs((old) => ({ ...old, [key]: value })); setPreview(null); };
 
   const previewEntry = async () => {
@@ -78,18 +95,19 @@ export default function DepartmentDashboard({ user, onChangePassword }) {
   const submitEntry = async () => {
     if (!preview || !selectedEmployeeId) { setMessage('Preview and validate the overtime before submitting.'); setMessageType('warning'); return; }
     if (preview.limit?.exceeds) { setMessage('Submission blocked because the monthly limit is exceeded.'); setMessageType('error'); return; }
-    setConfirmSubmission(true);
+    setSubmitConfirmOpen(true);
   };
 
   const finalizeSubmission = async () => {
     if (!preview || !selectedEmployeeId || preview.limit?.exceeds) return;
+    setSubmitConfirmOpen(false);
     setBusy(true); setMessage('');
     try {
       const body = { ...period, employeeId: selectedEmployeeId, inputs, isVisitor: visitorMode };
       if (visitorMode) body.visitingDepartmentId = visitingDepartmentId;
       const result = await api('/overtime', { method: 'POST', body });
-      setMessage(`Submission saved. Submission count: ${result.data.submissionCount}/3. Status: PENDING.`);
-      setMessageType('success'); clearForm();
+      setMessage(result.data.unchanged ? `No changes detected. Submission count remains ${result.data.submissionCount}/3.` : `Submission saved. Submission count: ${result.data.submissionCount}/3. Status: PENDING.`);
+      setMessageType(result.data.unchanged ? 'info' : 'success'); clearForm();
       if (visitorMode) { setVisitorEmployeeId(''); } else { setEmployeeId(''); }
       await loadContext(false);
       setTab('report');
@@ -133,11 +151,11 @@ export default function DepartmentDashboard({ user, onChangePassword }) {
   return <div className="page-shell">
     <div className="dashboard-greeting"><div><h2 className="section-heading amharic">የክፍል ትርፍ ሰዓት መቆጣጠሪያ</h2><div className="subheading">{context?.department?.name || user.departmentName || 'Department'} · {period.year} / {ethiopianMonthName(period.month)}</div></div>
 </div>
-    {message && <Notice type={messageType} onClose={() => setMessage('')}>{message}</Notice>}
+    {message && tab !== 'entry' && <Notice type={messageType} onClose={() => setMessage('')}>{message}</Notice>}
     <div className="tabs">
-      <button className={tab === 'entry' ? 'active' : ''} onClick={() => { setTab('entry'); setVisitorMode(false); setVisitorEmployeeId(''); clearForm(); }}>የትርፍ ሰዓት መመዝገቢያ</button>
+      <button className={tab === 'entry' ? 'active' : ''} onClick={() => { setTab('entry'); setCalendarMode(false); setVisitorMode(false); setVisitorEmployeeId(''); clearForm(); }}>የትርፍ ሰዓት መመዝገቢያ</button>
       <button className={tab === 'report' ? 'active' : ''} onClick={() => setTab('report')}>ሪፖርት / Report</button>
-      {visitorAccess.enabled && <button className={tab === 'visitor' ? 'active' : ''} onClick={() => { setTab('visitor'); setVisitorMode(true); setEmployeeId(''); setVisitorEmployeeId(''); clearForm(); }}>Add Visitor</button>}
+      {visitorAccess.enabled && <button className={tab === 'visitor' ? 'active' : ''} onClick={() => { setTab('visitor'); setCalendarMode(false); setVisitorMode(true); setEmployeeId(''); setVisitorEmployeeId(''); clearForm(); }}>Add Visitor</button>}
       <button className={tab === 'excel' ? 'active' : ''} onClick={() => { setTab('excel'); setVisitorMode(false); }}>Excel</button>
     </div>
 
@@ -145,7 +163,7 @@ export default function DepartmentDashboard({ user, onChangePassword }) {
       <PeriodFields year={period.year} month={period.month} onYear={(year) => setPeriod((old) => ({ ...old, year }))} onMonth={(month) => setPeriod((old) => ({ ...old, month }))} />
       {context?.calendar && <div className="stats-grid">
         <StatCard label="Weekend days" value={context.calendar.weekendDays} />
-        <StatCard label="Weekday holidays" value={context.calendar.weekdayHolidays} />
+        <StatCard label="Holidays (weekday + weekend)" value={context.calendar.holidayCount} />
         <StatCard label="Baseline per coverage staff" value={`${money(context.calendar.baselineHours)} h`} />
         <StatCard label="Department monthly limit" value={`${money(context.calendar.departmentLimit)} h`} />
         <StatCard label="Current entered actual hours" value={`${money(context.calendar.currentActualHours)} h`} />
@@ -153,12 +171,14 @@ export default function DepartmentDashboard({ user, onChangePassword }) {
       </div>}
     </Panel>
 
-    {(tab === 'entry' || tab === 'visitor') && <Panel title={visitorMode ? 'Add Visitor Overtime / የጎብኚ ሰራተኛ' : 'የሰራተኛ ትርፍ ሰዓት ማስገቢያ'}>
+    {tab === 'entry' && context?.calendarEntryEnabled && <div className="button-row calendar-method-switch"><Button variant={calendarMode ? 'secondary' : 'primary'} onClick={() => setCalendarMode(false)}>Manual overtime entry</Button><Button variant={calendarMode ? 'primary' : 'secondary'} onClick={() => setCalendarMode(true)}>{context?.workMode === 'ONCALL' ? 'On-call calendar entry' : 'On-duty calendar entry'}</Button></div>}
+    {tab === 'entry' && calendarMode && context && <CalendarEntry context={context} period={period} onCancel={() => setCalendarMode(false)} onSubmitted={async (result) => { await loadContext(false, true); setMessage(result?.message || 'Calendar overtime submitted successfully.'); setMessageType('success'); setTab('report'); setCalendarMode(false); }} />}
+    {(tab === 'visitor' || (tab === 'entry' && !calendarMode)) && <Panel title={visitorMode ? 'Add Visitor Overtime / የጎብኚ ሰራተኛ' : 'የሰራተኛ ትርፍ ሰዓት ማስገቢያ'}>
       {visitorMode ? <div className="form-grid">
         <Field label="Visiting department / የጎብኚ ክፍል"><select value={visitingDepartmentId} onChange={(e) => { setVisitingDepartmentId(e.target.value); setVisitorEmployeeId(''); clearForm(); }}><option value="">Select visitor department</option>{visitorAccess.departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></Field>
         <Field label="Employee / ሰራተኛ"><select value={visitorEmployeeId} onChange={(e) => { setVisitorEmployeeId(e.target.value); clearForm(); }} disabled={!selectedVisitorDepartment}><option value="">Select employee</option>{selectedVisitorDepartment?.employees?.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select></Field>
       </div> : <div className="form-grid">
-        <Field label="Employee / ሰራተኛ"><select value={employeeId} onChange={(e) => { setEmployeeId(e.target.value); clearForm(); }}><option value="">Select employee</option>{context?.employees?.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select></Field>
+        <Field label="Employee / ሰራተኛ"><select value={employeeId} onChange={(e) => selectManualEmployee(e.target.value)}><option value="">Select employee</option>{context?.employees?.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select></Field>
         <Field label="Monthly salary (ETB)"><input readOnly value={selectedEmployee ? money(selectedEmployee.salary) : ''} /></Field>
       </div>}
       {visitorMode && <p className="help-text">Visitor work is linked to the employee's home department. It is not counted against this department's monthly actual-hours limit.</p>}
@@ -166,14 +186,14 @@ export default function DepartmentDashboard({ user, onChangePassword }) {
         <div className="record-details"><div><small>Employee</small><b>{selectedEmployee.name}</b></div><div><small>Salary</small><b>{money(selectedEmployee.salary)} ETB</b></div><div><small>Entry type</small><b>{visitorMode ? 'Visitor overtime' : 'Department overtime'}</b></div></div>
         <h3 className="section-heading">የትርፍ ሰዓት ቀናት / Overtime day counts</h3>
         <OvertimeFields inputs={inputs} onChange={updateInput} salary={selectedEmployee.salary} workMode={visitorMode ? (context?.workMode || 'ONCALL') : (context?.workMode || 'ONCALL')} amharic />
-        <div className="button-row"><Button disabled={busy} onClick={previewEntry}>{busy ? 'Validating…' : 'Preview and validate'}</Button><Button variant="secondary" disabled={busy} onClick={clearForm}>Clear fields</Button>{preview && <Button variant="success" disabled={busy || preview.limit?.exceeds} onClick={submitEntry}>Confirm and submit</Button>}</div>
+        <div className="button-row"><Button disabled={busy} onClick={previewEntry}>{busy ? 'Validating…' : 'Preview and validate'}</Button><Button variant="secondary" disabled={busy} onClick={clearForm}>Clear fields</Button>{preview && <Button variant="success" disabled={busy || preview.limit?.exceeds} onClick={submitEntry}>Submit overtime</Button>}</div>
         {preview?.limit && <div className="record-details"><div><small>Projected department hours</small><b>{money(preview.limit.projected)} h</b></div><div><small>Department limit</small><b>{preview.limit.departmentLimit == null ? 'Not applicable to visitor' : `${money(preview.limit.departmentLimit)} h`}</b></div><div><small>Submission validation</small><b>{preview.limit.exceeds ? 'Exceeds limit' : 'Within limit'}</b></div></div>}
-        {confirmSubmission && preview && <div className="submission-confirm-card">
-          <h3>Confirm overtime submission</h3>
-          <div className="record-details"><div><small>Employee</small><b>{selectedEmployee?.name || '—'}</b></div><div><small>Total overtime time</small><b>{money(preview.calculation?.actualHours)} hours</b></div><div><small>Total payment</small><b>{money(preview.calculation?.totalPayment)} ETB</b></div></div>
-          <div className="subheading">{visitorMode ? 'Visitor submission' : 'Department submission'} · Ethiopian {period.year} / {ethiopianMonthName(period.month)}</div>
-          <div className="button-row"><Button disabled={busy} onClick={finalizeSubmission}>{busy ? 'Submitting…' : 'Submit overtime'}</Button><Button type="button" variant="secondary" disabled={busy} onClick={() => setConfirmSubmission(false)}>Cancel</Button></div>
-        </div>}
+        {message && <div ref={entryNoticeRef} className="entry-notice-anchor"><Notice type={messageType} onClose={() => setMessage('')}>{message}</Notice></div>}
+        {submitConfirmOpen && preview?.calculation && <Modal title="Confirm overtime submission" onClose={() => !busy && setSubmitConfirmOpen(false)} footer={<><Button variant="secondary" disabled={busy} onClick={() => setSubmitConfirmOpen(false)}>Cancel</Button><Button variant="success" disabled={busy} onClick={finalizeSubmission}>{busy ? 'Submitting…' : 'Confirm and submit'}</Button></>}>
+          <p>Review the overtime details before submitting this record.</p>
+          <div className="record-details"><div><small>Employee</small><b>{selectedEmployee?.name || '—'}</b></div><div><small>Reporting month</small><b>{ethiopianMonthName(period.month)} {period.year}</b></div><div><small>Actual overtime hours</small><b>{money(preview.calculation.actualHours)} h</b></div><div><small>Total payment</small><b>{money(preview.calculation.totalPayment)} ETB</b></div></div>
+          {preview.limit?.exceeds && <Notice type="error">Submission is blocked because the monthly limit is exceeded.</Notice>}
+        </Modal>}
       </>}
     </Panel>}
 

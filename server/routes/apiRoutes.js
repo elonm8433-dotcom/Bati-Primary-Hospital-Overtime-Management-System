@@ -12,12 +12,23 @@ import { listOvertimeRecords } from '../services/overtimeService.js';
 
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1 } });
+
+const requireSystemSettingsAccess = async (req, res, next) => {
+  try {
+    if (req.user?.isPrimaryAdmin) return next();
+    const enabled = await getSetting('SECONDARY_ADMIN_SETTINGS_ENABLED', false);
+    if (!enabled) return res.status(403).json({ success: false, message: 'System Settings access is disabled for secondary administrators by the primary administrator.' });
+    return next();
+  } catch (error) { return next(error); }
+};
+
 router.use(authenticate, requirePasswordChanged);
 
 // Administrative dashboard and account/organization management.
 router.get('/admin/dashboard', allowRoles('ADMIN'), admin.getDashboard);
 router.get('/admin/audit', allowRoles('ADMIN'), admin.getAuditLog);
 router.get('/admin/data-sheets', allowRoles('ADMIN'), admin.listDataSheets);
+router.get('/admin/data-sheets/search', allowRoles('ADMIN'), admin.searchDataSheets);
 router.get('/admin/data-sheets/:year/:month', allowRoles('ADMIN'), admin.getDataSheetMonth);
 router.delete('/admin/data-sheets/:year/:month', allowRoles('ADMIN'), admin.deleteDataSheetMonth);
 router.delete('/admin/data-sheets/:year/:month/departments/:departmentId', allowRoles('ADMIN'), admin.deleteDataSheetDepartment);
@@ -41,14 +52,17 @@ router.get('/holidays', allowRoles('ADMIN'), admin.listHolidays);
 router.post('/holidays', allowRoles('ADMIN'), admin.addHoliday);
 router.patch('/holidays/:id', allowRoles('ADMIN'), admin.updateHoliday);
 router.delete('/holidays/:id', allowRoles('ADMIN'), admin.deleteHoliday);
-router.put('/settings/bulk-excel', allowRoles('ADMIN'), admin.updateBulkExcelSetting);
-router.put('/settings/pdf-download', allowRoles('ADMIN'), admin.updatePdfDownloadSetting);
+router.put('/settings/bulk-excel', allowRoles('ADMIN'), requireSystemSettingsAccess, admin.updateBulkExcelSetting);
+router.put('/settings/pdf-download', allowRoles('ADMIN'), requireSystemSettingsAccess, admin.updatePdfDownloadSetting);
+router.put('/settings/calendar-entry', allowRoles('ADMIN'), requireSystemSettingsAccess, admin.updateCalendarEntrySetting);
+router.put('/settings/secondary-admin-access', allowRoles('ADMIN'), admin.updateSecondaryAdminSettingsAccess);
 
 // Shared overtime, department user workflow, approvals and history.
 router.get('/overtime/entry-context', allowRoles('DEPARTMENT'), overtime.entryContext);
 router.get('/overtime/visitor-access', allowRoles('DEPARTMENT'), overtime.visitorAccess);
 router.post('/overtime/preview', allowRoles('DEPARTMENT'), overtime.preview);
 router.post('/overtime', allowRoles('DEPARTMENT'), overtime.submit);
+router.post('/overtime/calendar-submit', allowRoles('DEPARTMENT'), overtime.submitCalendar);
 router.get('/overtime/records', allowRoles('ADMIN', 'DEPARTMENT'), overtime.records);
 router.get('/overtime/records/:id/history', allowRoles('ADMIN', 'DEPARTMENT'), overtime.history);
 router.post('/overtime/reset-trial', allowRoles('ADMIN'), overtime.resetTrial);
@@ -61,8 +75,10 @@ router.post('/overtime/import', allowRoles('ADMIN', 'DEPARTMENT'), upload.single
 
 // Reports and exports.
 router.get('/reports/admin', allowRoles('ADMIN'), reports.getAdminReport);
+router.get('/reports/overview-period', allowRoles('ADMIN'), reports.getOverviewPeriod);
 router.post('/reports/generate-print', allowRoles('ADMIN'), reports.generatePrintReport);
 router.get('/reports/print.xlsx', allowRoles('ADMIN'), reports.downloadMonthlyXlsx);
+router.get('/reports/management-summary.xlsx', allowRoles('ADMIN'), reports.downloadManagementSummary);
 router.get('/reports/all-employee-payment.xlsx', allowRoles('ADMIN', 'REVIEWER'), reports.downloadAllEmployeePayment);
 router.get('/reports/approved.pdf', allowRoles('DEPARTMENT'), reports.downloadApprovedPdf);
 
@@ -78,10 +94,10 @@ router.get('/reviewer/overview', allowRoles('ADMIN', 'REVIEWER'), reviewer.overv
 // User-specific record list and live setting status.
 router.get('/department/records', allowRoles('DEPARTMENT'), overtime.getOwnStatus);
 router.get('/features', asyncHandler(async (req, res) => {
-  const [enabled, pdfDownloadEnabled] = await Promise.all([
-    getSetting('BULK_EXCEL_ENABLED', true), getSetting('PDF_DOWNLOAD_ENABLED', true)
+  const [enabled, pdfDownloadEnabled, calendarEntryEnabled] = await Promise.all([
+    getSetting('BULK_EXCEL_ENABLED', true), getSetting('PDF_DOWNLOAD_ENABLED', true), getSetting('CALENDAR_ENTRY_ENABLED', false)
   ]);
-  res.json({ success: true, bulkExcelEnabled: Boolean(enabled), pdfDownloadEnabled: Boolean(pdfDownloadEnabled) });
+  res.json({ success: true, bulkExcelEnabled: Boolean(enabled), pdfDownloadEnabled: Boolean(pdfDownloadEnabled), calendarEntryEnabled: Boolean(calendarEntryEnabled) });
 }));
 
 export default router;

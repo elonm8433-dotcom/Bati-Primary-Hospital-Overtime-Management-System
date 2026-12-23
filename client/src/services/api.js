@@ -28,14 +28,27 @@ export async function api(path, options = {}) {
     headers.set('Content-Type', 'application/json');
     options = { ...options, body: JSON.stringify(options.body) };
   }
-  const response = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  let response;
+  try { response = await fetch(`${API_BASE}${path}`, { ...options, headers }); }
+  catch (error) {
+    if (error?.name === 'AbortError') throw error;
+    const network = new Error(`Network interruption: Failed to fetch. Check your internet connection and try again. (${error?.message || 'The server could not be reached.'})`);
+    network.isNetworkInterruption = true;
+    throw network;
+  }
   return parseResponse(response);
 }
 
 export async function downloadFile(path, fileName, options = {}) {
   const headers = new Headers(options.headers || {});
   if (token) headers.set('Authorization', `Bearer ${token}`);
-  const response = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  let response;
+  try { response = await fetch(`${API_BASE}${path}`, { ...options, headers }); }
+  catch (error) {
+    if (error?.name === 'AbortError') throw error;
+    const network = new Error(`Network interruption: Failed to fetch. Check your internet connection and try again. (${error?.message || 'The server could not be reached.'})`);
+    network.isNetworkInterruption = true; throw network;
+  }
   if (!response.ok) return parseResponse(response);
   const blob = await response.blob();
   const url = URL.createObjectURL(blob);

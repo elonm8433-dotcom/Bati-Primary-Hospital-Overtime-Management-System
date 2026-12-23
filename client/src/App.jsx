@@ -13,6 +13,7 @@ export default function App() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [passwordScreen, setPasswordScreen] = useState(false);
   const [error, setError] = useState('');
+  const [adminSidebarCollapsed, setAdminSidebarCollapsed] = useState(false);
 
   const enrichUser = useCallback(async (candidate) => {
     if (!candidate) return null;
@@ -53,9 +54,9 @@ export default function App() {
   if (checking) return <><AppHeader /><div className="page-shell"><Panel><Loading label="Checking your secure session…" /></Panel></div></>;
   if (!user) return <><AppHeader /><AuthGate onSignedIn={signedIn} />{error && <div className="page-shell narrow"><Notice type="warning">{error}</Notice></div>}</>;
   return <>
-    <AppHeader user={user} onLogout={logout} onRefresh={refresh} onChangePassword={() => setPasswordScreen(true)} />
+    <AppHeader user={user} onLogout={logout} onRefresh={refresh} onChangePassword={() => setPasswordScreen(true)} adminLayout={user.role === 'ADMIN'} sidebarCollapsed={adminSidebarCollapsed} />
     {passwordScreen ? <ChangePasswordPage forced={Boolean(user.mustChangePassword)} onChanged={passwordChanged} onLogout={logout} onCancel={() => setPasswordScreen(false)} /> : <>
-      {user.role === 'ADMIN' && <AdminDashboard key={refreshKey} user={user} onLogout={logout} onChangePassword={() => setPasswordScreen(true)} onRefresh={refresh} />}
+      {user.role === 'ADMIN' && <AdminDashboard key={refreshKey} user={user} onLogout={logout} onChangePassword={() => setPasswordScreen(true)} onRefresh={refresh} sidebarCollapsed={adminSidebarCollapsed} onSidebarCollapseChange={setAdminSidebarCollapsed} />}
       {user.role === 'DEPARTMENT' && <DepartmentDashboard key={refreshKey} user={user} onChangePassword={() => setPasswordScreen(true)} />}
       {user.role === 'REVIEWER' && <ReviewerDashboard key={refreshKey} user={user} onChangePassword={() => setPasswordScreen(true)} />}
     </>}

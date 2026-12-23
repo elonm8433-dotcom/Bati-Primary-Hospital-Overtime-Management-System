@@ -2,7 +2,7 @@ import { Department, OvertimeRecord } from '../models/index.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import AppError from '../utils/AppError.js';
 import { getMonthlyDepartmentSummary, getAdminReportRows, getPrintReportSections } from '../services/reportService.js';
-import { createMonthlyReportXlsx, createDepartmentApprovedPdf, createAllEmployeePaymentXlsx } from '../services/exportService.js';
+import { createMonthlyReportXlsx, createDepartmentApprovedPdf, createAllEmployeePaymentXlsx, createAdminManagementSummaryXlsx } from '../services/exportService.js';
 import { audit } from '../services/auditService.js';
 import { getSetting } from '../config/defaultSettings.js';
 
@@ -12,11 +12,28 @@ function validatePeriod(year, month) {
   return { year: y, month: m };
 }
 
+export const getOverviewPeriod = asyncHandler(async (req, res) => {
+  const { year, month } = validatePeriod(req.query.year, req.query.month);
+  const rows = await OvertimeRecord.find({ ethiopianYear: year }).populate('department homeDepartment', 'name').sort({ updatedAt: -1 }).lean();
+  const monthRows = rows.filter((row) => Number(row.ethiopianMonth) === month);
+  const sum = (list) => list.reduce((total, row) => total + Number(row.totalPayment || 0), 0);
+  res.json({ success: true, data: {
+    year, month, pending: monthRows.filter((r) => r.status === 'SUBMITTED').length,
+    approved: monthRows.filter((r) => r.status === 'APPROVED').length,
+    rejected: monthRows.filter((r) => r.status === 'REJECTED').length,
+    pendingPayment: sum(monthRows.filter((r) => r.status === 'SUBMITTED')),
+    approvedPayment: sum(monthRows.filter((r) => r.status === 'APPROVED')),
+    totalPayment: sum(monthRows.filter((r) => r.status !== 'REJECTED')),
+    yearlyPaidPayment: sum(rows.filter((r) => r.status === 'APPROVED')),
+    records: monthRows.slice(0, 30).map((row) => ({ ...row, employeeName: row.employeeNameSnapshot, departmentName: row.department?.name || row.homeDepartment?.name || '', id: String(row._id) }))
+  } });
+});
+
 export const getAdminReport = asyncHandler(async (req, res) => {
   const { year, month } = validatePeriod(req.query.year, req.query.month);
   const [summary, records] = await Promise.all([
     getMonthlyDepartmentSummary(year, month, req.query.departmentId || ''),
-    getAdminReportRows({ year, month, departmentId: req.query.departmentId, status: req.query.status, search: req.query.search, sort: req.query.sort })
+    getAdminReportRows({ year, month, departmentId: req.query.departmentId, employeeId: req.query.employeeId, status: req.query.status, search: req.query.search, sort: req.query.sort })
   ]);
   res.json({ success: true, summary, records });
 });
@@ -38,6 +55,16 @@ export const downloadMonthlyXlsx = asyncHandler(async (req, res) => {
   const fileName = `Bati_Overtime_PrintReport_${year}_${String(month).padStart(2, '0')}${departmentId ? '_Department' : '_AllDepartments'}.xlsx`;
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+  res.send(buffer);
+});
+
+export const downloadManagementSummary = asyncHandler(async (req, res) => {
+  const { year, month } = validatePeriod(req.query.year, req.query.month);
+  const departmentId = req.query.departmentId || '';
+  const buffer = await createAdminManagementSummaryXlsx(year, month, departmentId);
+  await audit(req.user, 'DOWNLOAD_MANAGEMENT_SUMMARY', 'Management Summary', `${year}-${month}`, { departmentId: departmentId || 'ALL' });
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="Bati_Management_Summary_${year}_${month}.xlsx"`);
   res.send(buffer);
 });
 

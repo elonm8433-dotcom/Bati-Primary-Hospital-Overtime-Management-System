@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api } from '../services/api.js';
-import { Button, DataTable, Field, Notice, Panel, StatCard, StatusPill, Loading, Modal } from '../components/UI.jsx';
+import { Button, DataTable, Field, Notice, Panel, StatCard, StatusPill, Loading, Modal, useConfirmDialog } from '../components/UI.jsx';
 import { PeriodFields } from '../components/PeriodFields.jsx';
 import { OvertimeFields, emptyInputs } from '../components/OvertimeFields.jsx';
 import { calculateOvertime } from '../../../shared/calculations/overtime.js';
@@ -14,10 +14,10 @@ const today = () => gregorianToEthiopian(new Date(Date.UTC(new Date().getFullYea
 const money = (value) => Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
 const statusText = (status) => status === 'SUBMITTED' ? 'PENDING' : status;
 
-export default function AdminDashboard({ user, onLogout, onChangePassword, onRefresh }) {
+export default function AdminDashboard({ user, onLogout, onChangePassword, onRefresh, sidebarCollapsed = false, onSidebarCollapseChange }) {
   const [tab, setTab] = useState('overview');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(false);
+  const desktopSidebarCollapsed = sidebarCollapsed;
   const [dashboard, setDashboard] = useState(null);
   const [error, setError] = useState('');
   const reload = async () => {
@@ -26,9 +26,10 @@ export default function AdminDashboard({ user, onLogout, onChangePassword, onRef
     setDashboard(result.data);
   };
   useEffect(() => { reload().catch((e) => setError(e.message)); }, []);
+  const canAccessSettings = Boolean(user.isPrimaryAdmin || dashboard?.canAccessSystemSettings);
   const tabs = [
     ['overview', 'Overview', '⌂'], ['departments', 'Departments', '▦'], ['employees', 'Employees', '♙'], ['users', 'Users', '♧'],
-    ['holidays', 'Holiday calendar', '▣'], ['reports', 'Reports & approvals', '▤'], ['entry', 'Admin data entry', '✎'], ['signcheck', 'Sign check', '✓'], ['settings', 'System settings', '⚙'],
+    ['holidays', 'Holiday calendar', '▣'], ['approval', 'Approval', '✓'], ['reports', 'Reports', '▤'], ['entry', 'Admin data entry', '✎'], ['signcheck', 'Sign check', '✓'], ...(canAccessSettings ? [['settings', 'System settings', '⚙']] : []),
     ...(user.isPrimaryAdmin ? [['datasheet', 'Data Sheet', '▤']] : [])
   ];
   if (!dashboard && !error) return <div className="page-shell"><Panel><Loading label="Loading administrator dashboard…" /></Panel></div>;
@@ -37,7 +38,7 @@ export default function AdminDashboard({ user, onLogout, onChangePassword, onRef
       <div className="admin-sidebar-brand">
         <span className="admin-brand-mark">BH</span>
         <span className="admin-brand-copy"><strong>BATI HOSPITAL</strong><small>ADMIN CONTROL</small></span>
-        <button className="admin-nav-toggle" type="button" aria-label="Expand or collapse sidebar" title="Collapse or expand menu" onClick={() => { if (window.matchMedia('(max-width: 760px)').matches) setMobileNavOpen((open) => !open); else setDesktopSidebarCollapsed((collapsed) => !collapsed); }}>☰</button>
+        <button className="admin-nav-toggle" type="button" aria-label="Expand or collapse sidebar" title="Collapse or expand menu" onClick={() => { if (window.matchMedia('(max-width: 760px)').matches) setMobileNavOpen((open) => !open); else onSidebarCollapseChange?.(!desktopSidebarCollapsed); }}>☰</button>
       </div>
       <nav className="admin-nav" aria-label="Administrator navigation">
         {tabs.map(([key, label, icon]) => <button key={key} type="button" title={label} aria-label={label} className={tab === key ? 'active' : ''} onClick={() => { setTab(key); setMobileNavOpen(false); }}>
@@ -58,47 +59,64 @@ export default function AdminDashboard({ user, onLogout, onChangePassword, onRef
       {tab === 'employees' && <EmployeesPage data={dashboard} onReload={reload} />}
       {tab === 'users' && <UsersPage data={dashboard} onReload={reload} />}
       {tab === 'holidays' && <HolidaysPage onReload={reload} />}
-      {tab === 'reports' && <ReportsPage data={dashboard} />}
+      {tab === 'approval' && <ReportsPage data={dashboard} mode="approval" />}
+      {tab === 'reports' && <ReportsPage data={dashboard} mode="reports" />}
       {tab === 'entry' && <AdminEntryPage />}
       {tab === 'signcheck' && <SignCheckPage departments={dashboard.departments.filter((d) => d.status === 'ACTIVE')} isAdmin isPrimaryAdmin={user.isPrimaryAdmin} />}
-      {tab === 'settings' && <SystemSettingsPage data={dashboard} onReload={reload} />}
-      {tab === 'datasheet' && user.isPrimaryAdmin && <DataSheetPage onReload={reload} />}
+      {tab === 'settings' && canAccessSettings && <SystemSettingsPage data={dashboard} onReload={reload} />}
+      {tab === 'datasheet' && user.isPrimaryAdmin && <DataSheetPage onReload={reload} data={dashboard} />}
     </>}
     </main>
   </div>;
 }
 
 function Overview({ data, onRefresh }) {
+  const initial = today();
+  const [period, setPeriod] = useState({ year: initial.year, month: initial.month });
+  const [periodData, setPeriodData] = useState(null);
+  const [periodError, setPeriodError] = useState('');
+  useEffect(() => {
+    let active = true;
+    api(`/reports/overview-period?${queryString(period)}`).then((result) => { if (active) { setPeriodData(result.data); setPeriodError(''); } }).catch((error) => { if (active) setPeriodError(error.message); });
+    return () => { active = false; };
+  }, [period.year, period.month]);
   const s = data.summary;
   const cards = [
     ['Active departments', s.departments], ['Active employees', s.employees], ['Active users', s.users],
-    ['Pending approvals', s.pending], ['Approved records', s.approved], ['Rejected records', s.rejected],
-    ['Pending payment (ETB)', money(s.pendingPayment)], ['Approved payment (ETB)', money(s.approvedPayment)],
-    ['Total non-rejected payment (ETB)', money(s.totalPayment)], ['Total overtime records', s.records]
+    ['Pending approvals', periodData?.pending ?? '—'], ['Approved records', periodData?.approved ?? '—'], ['Rejected records', periodData?.rejected ?? '—'],
+    ['Pending payment (ETB)', money(periodData?.pendingPayment)], ['Approved payment (ETB)', money(periodData?.approvedPayment)],
+    ['Selected-month total payment (ETB)', money(periodData?.totalPayment)], ['Total paid this year (ETB)', money(periodData?.yearlyPaidPayment)]
   ];
   return <>
     <Panel title="Overview" actions={<Button variant="secondary" onClick={onRefresh}>Refresh dashboard</Button>}>
+      <div className="inline-filters"><Field label="Ethiopian year"><input type="number" min="1900" value={period.year} onChange={(e) => setPeriod({ ...period, year: Number(e.target.value) })} /></Field><Field label="Month"><select value={period.month} onChange={(e) => setPeriod({ ...period, month: Number(e.target.value) })}>{ETHIOPIAN_MONTHS.map((month, i) => <option key={month} value={i + 1}>{month}</option>)}</select></Field></div>
+      {periodError && <Notice type="error">{periodError}</Notice>}
       <div className="stats-grid">{cards.map(([label, value]) => <StatCard key={label} label={label} value={value} />)}</div>
     </Panel>
     <Panel title="Items requiring attention">
-      <div className="stats-grid"><StatCard label="Pending submissions" value={s.pending} /><StatCard label="Inactive departments" value={s.inactiveDepartments} /><StatCard label="Inactive employees" value={s.inactiveEmployees} /><StatCard label="Inactive users" value={s.inactiveUsers} /></div>
+      <div className="stats-grid"><StatCard label="Pending submissions" value={periodData?.pending ?? 0} /><StatCard label="Inactive departments" value={s.inactiveDepartments} /><StatCard label="Inactive employees" value={s.inactiveEmployees} /><StatCard label="Inactive users" value={s.inactiveUsers} /></div>
     </Panel>
-    <Panel title="Recent overtime activity">
+    <Panel title={`Recent overtime activity · ${ETHIOPIAN_MONTHS[period.month - 1]} ${period.year}`}>
       <DataTable columns={[
-        { key: 'employeeNameSnapshot', label: 'Employee' }, { key: 'department', label: 'Department', render: (r) => r.department?.name || '' },
+        { key: 'employeeName', label: 'Employee' }, { key: 'departmentName', label: 'Department' },
         { key: 'period', label: 'Ethiopian period', render: (r) => `${r.ethiopianYear}/${r.ethiopianMonth} · ${ETHIOPIAN_MONTHS[r.ethiopianMonth - 1]}` },
         { key: 'actualHours', label: 'Actual hours', render: (r) => money(r.actualHours) },
         { key: 'totalPayment', label: 'Payment (ETB)', render: (r) => money(r.totalPayment) },
         { key: 'status', label: 'Status', render: (r) => <StatusPill status={r.status} /> }
-      ]} rows={data.recentRecords} />
+      ]} rows={periodData?.records || []} />
     </Panel>
   </>;
 }
 
 function DepartmentsPage({ data, onReload }) {
+  const { confirm, confirmDialog } = useConfirmDialog();
   const empty = { name: '', coverageEmployees: 1, workMode: 'ONCALL', visitorType: 'STATIC', status: 'ACTIVE' };
   const [form, setForm] = useState(empty); const [editing, setEditing] = useState('');
   const [message, setMessage] = useState(''); const [busy, setBusy] = useState(false);
+  const [search, setSearch] = useState(''); const [page, setPage] = useState(1); const pageSize = 8;
+  const filteredDepartments = data.departments.filter((d) => d.name.toLowerCase().includes(search.toLowerCase()));
+  const pageCount = Math.max(1, Math.ceil(filteredDepartments.length / pageSize));
+  const pageDepartments = filteredDepartments.slice((page - 1) * pageSize, page * pageSize);
   const formRef = useRef(null);
   const startEdit = (department) => { setEditing(department._id); setForm({ name: department.name, coverageEmployees: department.coverageEmployees, workMode: department.workMode, visitorType: department.visitorType, status: department.status }); setMessage(''); requestAnimationFrame(() => formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); };
   const clear = () => { setEditing(''); setForm(empty); };
@@ -111,11 +129,11 @@ function DepartmentsPage({ data, onReload }) {
     finally { setBusy(false); }
   };
   const remove = async (department) => {
-    if (!window.confirm(`Delete department ${department.name}?`)) return;
+    if (!(await confirm(`Delete department ${department.name}?`, 'Delete department'))) return;
     try { await api(`/departments/${department._id}`, { method: 'DELETE' }); setMessage('Department deleted.'); await onReload(); }
     catch (e) { setMessage(e.message); }
   };
-  return <>
+  return <>{confirmDialog}
     <div ref={formRef} className="edit-form-anchor"><Panel title={editing ? 'Update department' : 'Create department'}>
       <form onSubmit={save}>
         <div className="form-grid three-columns">
@@ -129,17 +147,20 @@ function DepartmentsPage({ data, onReload }) {
       </form>{message && <Notice type="info">{message}</Notice>}
     </Panel></div>
     <Panel title="Departments">
+      <Field label="Search department"><input value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} placeholder="Type a department name" /></Field>
       <DataTable columns={[
         { key: 'name', label: 'Department' }, { key: 'coverageEmployees', label: 'Coverage staff' }, { key: 'employeeCount', label: 'Active employees' },
         { key: 'userCount', label: 'Active users' }, { key: 'visitorType', label: 'Type' }, { key: 'workMode', label: 'Program' },
         { key: 'status', label: 'Status', render: (r) => <StatusPill status={r.status} /> },
         { key: 'actions', label: 'Actions', render: (r) => <div className="actions-cell"><Button className="tiny" onClick={() => startEdit(r)}>Edit</Button><Button className="tiny" variant="danger" onClick={() => remove(r)}>Delete</Button></div> }
-      ]} rows={data.departments} />
+      ]} rows={pageDepartments} empty="No departments match your search." />
+      <div className="button-row pagination-controls"><span>Page {page} of {pageCount} · {filteredDepartments.length} department(s)</span><Button variant="secondary" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Previous</Button><Button variant="secondary" disabled={page >= pageCount} onClick={() => setPage((p) => p + 1)}>Next</Button></div>
     </Panel>
   </>;
 }
 
 function EmployeesPage({ data, onReload }) {
+  const { confirm, confirmDialog } = useConfirmDialog();
   const blank = { fullName: '', departmentId: '', monthlySalary: '', status: 'ACTIVE' };
   const [form, setForm] = useState(blank); const [editing, setEditing] = useState('');
   const [departmentFilter, setDepartmentFilter] = useState(''); const [search, setSearch] = useState('');
@@ -163,15 +184,15 @@ function EmployeesPage({ data, onReload }) {
     finally { setBusy(false); }
   };
   const remove = async (employee) => {
-    if (!window.confirm(`Delete employee ${employee.fullName}?`)) return;
+    if (!(await confirm(`Delete employee ${employee.fullName}?`, 'Delete employee'))) return;
     try { await api(`/employees/${employee._id}`, { method: 'DELETE' }); setMessage('Employee deleted.'); await onReload(); }
     catch (e) { setMessage(e.message); }
   };
-  return <>
+  return <>{confirmDialog}
     <div ref={formRef} className="edit-form-anchor"><Panel title={editing ? 'Update employee' : 'Create employee'}>
       <form onSubmit={save}><div className="form-grid three-columns">
         <Field label="Department"><select required value={form.departmentId} onChange={(e) => setForm({ ...form, departmentId: e.target.value })}><option value="">Select department</option>{data.departments.filter((d) => d.status === 'ACTIVE').map((d) => <option key={d._id} value={d._id}>{d.name}</option>)}</select></Field>
-        <Field label="Full name"><input required value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} /></Field>
+        <Field label="Full name"><input required list="available-employee-names" value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} /><datalist id="available-employee-names">{data.employees.filter((e) => !form.departmentId || String(e.department?._id || e.department) === String(form.departmentId)).filter((e) => !form.fullName || e.fullName.toLowerCase().includes(form.fullName.toLowerCase())).slice(0, 12).map((e) => <option key={e._id} value={e.fullName} />)}</datalist></Field>
         <Field label="Monthly salary (ETB)"><input required type="number" min="0.01" step="0.01" value={form.monthlySalary} onChange={(e) => setForm({ ...form, monthlySalary: e.target.value })} /></Field>
         <Field label="Status"><select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive</option></select></Field>
       </div><div className="button-row"><Button disabled={busy}>{busy ? 'Saving…' : editing ? 'Save employee' : 'Create employee'}</Button>{editing && <Button type="button" variant="secondary" onClick={clear}>Cancel</Button>}</div></form>
@@ -207,13 +228,28 @@ function EmployeesPage({ data, onReload }) {
   </>;
 }
 
-function DataSheetPage({ onReload }) {
+function DataSheetPage({ onReload, data }) {
+  const { confirm, confirmDialog } = useConfirmDialog();
   const [sheets, setSheets] = useState([]);
   const [selectedYear, setSelectedYear] = useState(null);
   const [selectedMonth, setSelectedMonth] = useState(null);
   const [records, setRecords] = useState([]);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [searchYear, setSearchYear] = useState(today().year);
+  const [searchMonth, setSearchMonth] = useState('');
+  const [searchDepartment, setSearchDepartment] = useState('');
+  const [searchEmployee, setSearchEmployee] = useState('');
+  const [departmentSearchText, setDepartmentSearchText] = useState('');
+  const [employeeSearchText, setEmployeeSearchText] = useState('');
+  const [searchResults, setSearchResults] = useState(null);
+  const searchEmployees = (data?.employees || []).filter((e) => (!searchDepartment || String(e.department?._id || e.department) === String(searchDepartment)) && `${e.fullName}`.toLowerCase().includes(employeeSearchText.toLowerCase()));
+  const searchDepartments = (data?.departments || []).filter((d) => d.name.toLowerCase().includes(departmentSearchText.toLowerCase()));
+  const runDataSearch = async () => {
+    setBusy(true); setMessage('');
+    try { const qs = new URLSearchParams({ year: String(searchYear), ...(searchMonth ? { month: searchMonth } : {}), ...(searchDepartment ? { departmentId: searchDepartment } : {}), ...(searchEmployee ? { employeeId: searchEmployee } : {}) }); const result = await api(`/admin/data-sheets/search?${qs}`); setSearchResults(result.records || []); }
+    catch (e) { setMessage(e.message); setSearchResults(null); } finally { setBusy(false); }
+  };
   const loadSheets = async () => {
     const result = await api('/admin/data-sheets');
     setSheets(result.sheets || []);
@@ -230,7 +266,7 @@ function DataSheetPage({ onReload }) {
   const deleteMonth = async () => {
     if (!selectedYear || !selectedMonth) return;
     const label = `${ETHIOPIAN_MONTHS[selectedMonth - 1]}-${selectedYear}`;
-    if (!window.confirm(`PERMANENTLY DELETE ${label}? All overtime records in this month will be removed from the system and reports. This cannot be undone. Make sure you have downloaded and safely stored the data.`)) return;
+    if (!(await confirm(`PERMANENTLY DELETE ${label}? All overtime records in this month will be removed from the system and reports. This cannot be undone. Make sure you have downloaded and safely stored the data.`, 'Permanently delete monthly data'))) return;
     setBusy(true); setMessage('');
     try {
       const result = await api(`/admin/data-sheets/${selectedYear}/${selectedMonth}`, { method: 'DELETE' });
@@ -241,7 +277,7 @@ function DataSheetPage({ onReload }) {
   };
   const deleteDepartmentData = async (department) => {
     const label = `${ETHIOPIAN_MONTHS[selectedMonth - 1]}-${selectedYear}`;
-    if (!window.confirm(`PERMANENTLY DELETE ALL ${department.name} OVERTIME DATA FROM ${label}? Other departments and months will remain unchanged. This cannot be undone.`)) return;
+    if (!(await confirm(`PERMANENTLY DELETE ALL ${department.name} OVERTIME DATA FROM ${label}? Other departments and months will remain unchanged. This cannot be undone.`, 'Delete department data'))) return;
     setBusy(true); setMessage('');
     try {
       const result = await api(`/admin/data-sheets/${selectedYear}/${selectedMonth}/departments/${department.id}`, { method: 'DELETE' });
@@ -254,7 +290,7 @@ function DataSheetPage({ onReload }) {
   };
   const deleteEmployeeData = async (department, employee) => {
     const label = `${ETHIOPIAN_MONTHS[selectedMonth - 1]}-${selectedYear}`;
-    if (!window.confirm(`PERMANENTLY DELETE ${employee.name}'S OVERTIME DATA FROM ${department.name} IN ${label}? Only this employee's data in this department and month will be removed. The employee profile and other months will remain unchanged.`)) return;
+    if (!(await confirm(`PERMANENTLY DELETE ${employee.name}'S OVERTIME DATA FROM ${department.name} IN ${label}? Only this employee's data in this department and month will be removed. The employee profile and other months will remain unchanged.`, 'Delete employee overtime data'))) return;
     setBusy(true); setMessage('');
     try {
       const result = await api(`/admin/data-sheets/${selectedYear}/${selectedMonth}/departments/${department.id}/employees/${employee.id}`, { method: 'DELETE' });
@@ -265,8 +301,21 @@ function DataSheetPage({ onReload }) {
     } catch (e) { setMessage(e.message); }
     finally { setBusy(false); }
   };
+  const deleteSearchRecord = async (record) => {
+    const departmentId = String(record.department?._id || record.department || '');
+    const employeeId = String(record.employee?._id || record.employee || '');
+    const month = Number(record.ethiopianMonth); const year = Number(record.ethiopianYear);
+    if (!departmentId || !employeeId) { setMessage('This searched record does not have the department and employee identifiers needed for deletion.'); return; }
+    if (!(await confirm(`Permanently delete ${record.employeeNameSnapshot}'s ${ETHIOPIAN_MONTHS[month - 1]} ${year} overtime record?`, 'Delete searched overtime record'))) return;
+    setBusy(true); setMessage('');
+    try {
+      const result = await api(`/admin/data-sheets/${year}/${month}/departments/${departmentId}/employees/${employeeId}`, { method: 'DELETE' });
+      setMessage(result.message || 'Searched overtime record deleted.');
+      await runDataSearch(); await loadSheets(); await onReload();
+    } catch (e) { setMessage(e.message); } finally { setBusy(false); }
+  };
   const deleteYear = async (year) => {
-    if (!window.confirm(`PERMANENTLY DELETE THE ENTIRE ${year} DATA SHEET? Every monthly overtime record for this year will be removed from the system and reports. This cannot be undone. Download and safely store the data first.`)) return;
+    if (!(await confirm(`PERMANENTLY DELETE THE ENTIRE ${year} DATA SHEET? Every monthly overtime record for this year will be removed from the system and reports. This cannot be undone. Download and safely store the data first.`, 'Delete yearly data sheet'))) return;
     setBusy(true); setMessage('');
     try {
       const result = await api(`/admin/data-sheets/${year}`, { method: 'DELETE' });
@@ -279,7 +328,27 @@ function DataSheetPage({ onReload }) {
     id: String(r.department?._id || r.department || 'unknown'), name: r.department?.name || 'Unassigned department'
   }])).values()].sort((a, b) => a.name.localeCompare(b.name));
   const selectedSheet = sheets.find((sheet) => sheet.year === selectedYear);
-  return <>
+  return <>{confirmDialog}
+    <Panel title="Search overtime data · all 13 Ethiopian months">
+      <p className="help-text">Choose a year. Leave month empty to search all 13 months. Select a department to see all its employees; optionally select one employee to narrow the results.</p>
+      <div className="form-grid three-columns">
+        <Field label="Ethiopian year"><input type="number" min="1900" value={searchYear} onChange={(e) => setSearchYear(Number(e.target.value))} /></Field>
+        <Field label="Month (optional)"><select value={searchMonth} onChange={(e) => { setSearchMonth(e.target.value); setSearchResults(null); }}><option value="">All 13 months</option>{ETHIOPIAN_MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}</select></Field>
+        <Field label="Search department"><input value={departmentSearchText} onChange={(e) => { setDepartmentSearchText(e.target.value); setSearchDepartment(''); setSearchEmployee(''); setSearchResults(null); }} placeholder="Type department name" /><select value={searchDepartment} onChange={(e) => { setSearchDepartment(e.target.value); setSearchEmployee(''); setSearchResults(null); }}><option value="">All departments</option>{searchDepartments.map((d) => <option key={d._id} value={d._id}>{d.name}</option>)}</select></Field>
+        <Field label="Search employee (optional)"><input value={employeeSearchText} onChange={(e) => { setEmployeeSearchText(e.target.value); setSearchEmployee(''); setSearchResults(null); }} placeholder="Type employee name" disabled={!searchDepartment} /><select value={searchEmployee} onChange={(e) => setSearchEmployee(e.target.value)} disabled={!searchDepartment}><option value="">All employees in department</option>{searchEmployees.map((e) => <option key={e._id} value={e._id}>{e.fullName}</option>)}</select></Field>
+      </div>
+      <div className="button-row"><Button disabled={busy || !Number.isInteger(Number(searchYear)) || searchYear < 1900} onClick={runDataSearch}>{busy ? 'Searching…' : 'Search data'}</Button><Button variant="secondary" disabled={busy} onClick={() => { setSearchMonth(''); setSearchDepartment(''); setSearchEmployee(''); setDepartmentSearchText(''); setEmployeeSearchText(''); setSearchResults(null); }}>Clear filters</Button></div>
+      {searchResults && <><div className="datasheet-detail-summary"><span>{searchResults.length} record(s) found</span><span>{searchMonth ? ETHIOPIAN_MONTHS[Number(searchMonth) - 1] : 'All months'} · Ethiopian year {searchYear}</span></div><DataTable columns={[
+        { key: 'period', label: 'Month', render: (r) => `${ETHIOPIAN_MONTHS[Number(r.ethiopianMonth) - 1]}-${r.ethiopianYear}` },
+        { key: 'department', label: 'Department', render: (r) => r.department?.name || '—' },
+        { key: 'employeeNameSnapshot', label: 'Employee' },
+        { key: 'status', label: 'Status', render: (r) => <StatusPill status={r.status} /> },
+        { key: 'actualHours', label: 'Actual hours', render: (r) => money(r.actualHours) },
+        { key: 'weightedHours', label: 'Weighted hours', render: (r) => money(Number(r.weightedHours || 0) + Number(r.onCallWeightedHours || 0)) },
+        { key: 'totalPayment', label: 'Payment (ETB)', render: (r) => money(r.totalPayment) },
+        { key: 'actions', label: 'Actions', render: (r) => <Button className="tiny" variant="danger" disabled={busy} onClick={() => deleteSearchRecord(r)}>Delete</Button> }
+      ]} rows={searchResults} empty="No overtime records match the selected filters." /></>}
+    </Panel>
     <Panel title="Primary Administrator · Data Sheet Archive">
       <p className="help-text">Each Ethiopian year is a separate data sheet. A monthly log appears only when overtime records exist for that month. Pagume (ጳጉሜ) is treated as month 13. Deleting a log permanently removes its records, associated submission history, notifications and sign-check entries; deleted records no longer appear in reports.</p>
       {message && <Notice type="info">{message}</Notice>}
@@ -325,6 +394,7 @@ function DataSheetPage({ onReload }) {
 }
 
 function UsersPage({ data, onReload }) {
+  const { confirm, confirmDialog } = useConfirmDialog();
   const blank = { username: '', password: '', role: 'DEPARTMENT', departmentId: '', employeeId: '', canAddVisitor: false, status: 'ACTIVE' };
   const [form, setForm] = useState(blank); const [editing, setEditing] = useState('');
   const [message, setMessage] = useState(''); const [busy, setBusy] = useState(false);
@@ -349,21 +419,22 @@ function UsersPage({ data, onReload }) {
     catch (e) { setMessage(e.message); }
   };
   const toggleStatus = async (u) => {
+    if (!(await confirm(`${u.status === 'ACTIVE' ? 'Deactivate' : 'Activate'} user ${u.username}?`, 'Confirm user status change'))) return;
     try { await api(`/users/${u._id}`, { method: 'PATCH', body: { username: u.username, role: u.role, departmentId: u.department?._id || u.department, employeeId: u.employee?._id || u.employee, canAddVisitor: u.canAddVisitor, status: u.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE' } }); await onReload(); }
     catch (e) { setMessage(e.message); }
   };
   const deleteUser = async (u) => {
-    if (!window.confirm(`Delete user ${u.username}?`)) return;
+    if (!(await confirm(`Delete user ${u.username}?`, 'Delete user'))) return;
     try { await api(`/users/${u._id}`, { method: 'DELETE' }); await onReload(); }
     catch (e) { setMessage(e.message); }
   };
   const bulkStatus = async () => {
     const target = data.users.some((u) => u.status !== 'ACTIVE' && !u.isPrimaryAdmin && !u.isCurrentUser) ? 'ACTIVE' : 'INACTIVE';
-    if (!window.confirm(`${target === 'ACTIVE' ? 'Activate' : 'Deactivate'} all eligible users? Protected accounts will not change.`)) return;
+    if (!(await confirm(`${target === 'ACTIVE' ? 'Activate' : 'Deactivate'} all eligible users? Protected accounts will not change.`, 'Confirm user status change'))) return;
     try { const result = await api('/users/bulk-status', { method: 'POST', body: { status: target } }); setMessage(`${result.changed} account(s) changed.`); await onReload(); }
     catch (e) { setMessage(e.message); }
   };
-  return <>
+  return <>{confirmDialog}
     <div ref={formRef} className="edit-form-anchor"><Panel title={editing ? 'Update authorized user' : 'Create authorized user'}>
       <form onSubmit={save}><div className="form-grid three-columns">
         <Field label="Username"><input required value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} /></Field>
@@ -396,6 +467,8 @@ function UsersPage({ data, onReload }) {
 function SystemSettingsPage({ data, onReload }) {
   const [enabled, setEnabled] = useState(Boolean(data.bulkExcelEnabled));
   const [pdfEnabled, setPdfEnabled] = useState(data.pdfDownloadEnabled !== false);
+  const [calendarEnabled, setCalendarEnabled] = useState(Boolean(data.calendarEntryEnabled));
+  const [secondarySettingsEnabled, setSecondarySettingsEnabled] = useState(Boolean(data.secondaryAdminSettingsEnabled));
   const [search, setSearch] = useState('');
   const [employeeId, setEmployeeId] = useState('');
   const [year, setYear] = useState(today().year);
@@ -404,6 +477,8 @@ function SystemSettingsPage({ data, onReload }) {
   const [busy, setBusy] = useState(false);
   useEffect(() => setEnabled(Boolean(data.bulkExcelEnabled)), [data.bulkExcelEnabled]);
   useEffect(() => setPdfEnabled(data.pdfDownloadEnabled !== false), [data.pdfDownloadEnabled]);
+  useEffect(() => setCalendarEnabled(Boolean(data.calendarEntryEnabled)), [data.calendarEntryEnabled]);
+  useEffect(() => setSecondarySettingsEnabled(Boolean(data.secondaryAdminSettingsEnabled)), [data.secondaryAdminSettingsEnabled]);
   const matches = data.employees.filter((e) => `${e.fullName} ${e.department?.name || ''} ${e._id}`.toLowerCase().includes(search.toLowerCase()));
   const saveSetting = async () => {
     setBusy(true); setMessage('');
@@ -419,6 +494,16 @@ function SystemSettingsPage({ data, onReload }) {
       await onReload();
       setMessage(`Department user PDF downloads are now ${nextEnabled ? 'enabled' : 'disabled'}.`);
     } catch (e) { setMessage(e.message); } finally { setBusy(false); }
+  };
+  const saveCalendarSetting = async () => {
+    setBusy(true); setMessage('');
+    try { await api('/settings/calendar-entry', { method: 'PUT', body: { enabled: calendarEnabled } }); await onReload(); setMessage(`Calendar-based department entry is now ${calendarEnabled ? 'enabled' : 'disabled'}.`); }
+    catch (e) { setMessage(e.message); } finally { setBusy(false); }
+  };
+  const toggleSecondarySettings = async () => {
+    const next = !secondarySettingsEnabled; setBusy(true); setMessage('');
+    try { await api('/settings/secondary-admin-access', { method: 'PUT', body: { enabled: next } }); setSecondarySettingsEnabled(next); await onReload(); setMessage(`System Settings access for secondary administrators is now ${next ? 'enabled' : 'disabled'}.`); }
+    catch (e) { setMessage(e.message); } finally { setBusy(false); }
   };
   const resetCount = async () => {
     if (!employeeId) return;
@@ -436,6 +521,15 @@ function SystemSettingsPage({ data, onReload }) {
       <p className="help-text">Control whether department users can see and download the approved monthly PDF report. When disabled, the PDF download button is hidden and direct download requests are blocked.</p>
       <div className="settings-toggle-row"><div><b>User PDF download</b><span>{pdfEnabled ? 'Enabled — department users can see the PDF download button when their monthly report is approved.' : 'Disabled — department users cannot see or download the PDF report.'}</span></div><Button disabled={busy} variant={pdfEnabled ? 'danger' : 'success'} onClick={togglePdfSetting}>{pdfEnabled ? 'Disable user PDF download' : 'Enable user PDF download'}</Button></div>
     </Panel>
+    <Panel title="Calendar-based department overtime entry">
+      <p className="help-text">When enabled, department users can choose calendar entry. The system automatically shows an on-duty or on-call calendar based on the department's configured work type. Visitor employees remain excluded.</p>
+      <div className="settings-toggle-row"><div><b>Department calendar entry</b><span>{calendarEnabled ? 'Enabled — eligible department users can enter overtime from the Ethiopian calendar.' : 'Disabled — department users cannot see or use calendar entry.'}</span></div><label className="settings-switch"><input type="checkbox" checked={calendarEnabled} onChange={(e) => setCalendarEnabled(e.target.checked)} /><span /></label></div>
+      <div className="button-row"><Button disabled={busy || calendarEnabled === Boolean(data.calendarEntryEnabled)} onClick={saveCalendarSetting}>Save calendar entry setting</Button></div>
+    </Panel>
+    {data.isPrimaryAdmin && <Panel title="Secondary administrator System Settings access">
+      <p className="help-text">The primary administrator always retains System Settings access. This control only determines whether secondary administrators can see and use System Settings.</p>
+      <div className="settings-toggle-row"><div><b>Allow secondary administrators</b><span>{secondarySettingsEnabled ? 'Enabled — secondary administrators can access System Settings.' : 'Disabled — System Settings is hidden and blocked for secondary administrators.'}</span></div><Button disabled={busy} variant={secondarySettingsEnabled ? 'danger' : 'success'} onClick={toggleSecondarySettings}>{secondarySettingsEnabled ? 'Disable secondary access' : 'Enable secondary access'}</Button></div>
+    </Panel>}
     <Panel title="Reset monthly submission count">
       <p className="help-text">Search for an employee, select the Ethiopian year and month, then reset that employee's submission count for the selected month.</p>
       <div className="form-grid three-columns">
@@ -451,6 +545,7 @@ function SystemSettingsPage({ data, onReload }) {
 }
 
 function HolidaysPage() {
+  const { confirm, confirmDialog } = useConfirmDialog();
   const et = today();
   const blank = { year: et.year, month: et.month, day: 1, name: '', type: 'PUBLIC' };
   const [form, setForm] = useState(blank); const [holidays, setHolidays] = useState([]);
@@ -467,12 +562,12 @@ function HolidaysPage() {
   };
   const startEdit = (holiday) => { setEditing(holiday._id); setForm({ year: holiday.ethiopianYear, month: holiday.ethiopianMonth, day: holiday.ethiopianDay, name: holiday.name, type: holiday.type }); };
   const remove = async (holiday) => {
-    if (!window.confirm(`Remove ${holiday.name}?`)) return;
+    if (!(await confirm(`Remove ${holiday.name}?`, 'Delete holiday'))) return;
     try { await api(`/holidays/${holiday._id}`, { method: 'DELETE' }); await load(); }
     catch (e) { setMessage(e.message); }
   };
   const filtered = holidays.filter((h) => !search || h.name.toLowerCase().includes(search.toLowerCase()));
-  return <>
+  return <>{confirmDialog}
     <Panel title={editing ? 'Edit holiday' : 'Add Ethiopian holiday / day off'}>
       <form onSubmit={save}><div className="form-grid three-columns">
         <Field label="Ethiopian year"><input type="number" min="1900" required value={form.year} onChange={(e) => setForm({ ...form, year: Number(e.target.value) })} /></Field>
@@ -495,16 +590,17 @@ function HolidaysPage() {
   </>;
 }
 
-function ReportsPage({ data }) {
+function ReportsPage({ data, mode = 'reports' }) {
+  const { confirm, confirmDialog } = useConfirmDialog();
   const et = today();
-  const [filters, setFilters] = useState({ year: et.year, month: et.month, departmentId: '', status: '', search: '', sort: 'employee' });
+  const [filters, setFilters] = useState({ year: et.year, month: et.month, departmentId: '', status: '', search: '', employeeId: '', sort: 'department' });
   const [records, setRecords] = useState([]); const [summary, setSummary] = useState([]);
-  const [message, setMessage] = useState(''); const [loading, setLoading] = useState(false);
+  const [message, setMessage] = useState(''); const [loading, setLoading] = useState(false); const [hasLoaded, setHasLoaded] = useState(false);
   const [history, setHistory] = useState(null); const [rejecting, setRejecting] = useState(null); const [reason, setReason] = useState('');
   const load = async () => {
-    setLoading(true); setMessage('');
+    setLoading(true); setMessage(''); setHasLoaded(false);
     try {
-      const result = await api(`/reports/admin?${queryString(filters)}`); setRecords(result.records || []); setSummary(result.summary || []);
+      const result = await api(`/reports/admin?${queryString(filters)}`); setRecords(result.records || []); setSummary(result.summary || []); setHasLoaded(true);
     } catch (e) { setMessage(e.message); }
     finally { setLoading(false); }
   };
@@ -521,9 +617,10 @@ function ReportsPage({ data }) {
     catch (e) { setMessage(e.message); }
   };
   const exportPrint = () => downloadFile(`/reports/print.xlsx?${queryString({ year: filters.year, month: filters.month, departmentId: filters.departmentId })}`, `Bati_PrintReport_${filters.year}_${filters.month}.xlsx`).catch((e) => setMessage(e.message));
+  const exportManagementSummary = () => downloadFile(`/reports/management-summary.xlsx?${queryString({ year: filters.year, month: filters.month, departmentId: filters.departmentId })}`, `Bati_Management_Summary_${filters.year}_${filters.month}.xlsx`).catch((e) => setMessage(e.message));
   const exportAll = () => downloadFile(`/reports/all-employee-payment.xlsx?${queryString({ year: filters.year, month: filters.month })}`, `Bati_All_Employee_Payment_${filters.year}_${filters.month}.xlsx`).catch((e) => setMessage(e.message));
   const returnPending = async (record) => {
-    if (!window.confirm(`Return this ${record.status.toLowerCase()} record to pending?`)) return;
+    if (!(await confirm(`Return this ${record.status.toLowerCase()} record to pending?`, 'Return record to pending'))) return;
     try { await api(`/overtime/${record.id}/return-to-pending`, { method: 'POST' }); await load(); }
     catch (e) { setMessage(e.message); }
   };
@@ -553,30 +650,41 @@ function ReportsPage({ data }) {
       <Button className="tiny" variant="secondary" onClick={() => showHistory(r)}>History</Button>
     </div> }
   ];
-  return <>
-    <Panel title="Department monthly report and approvals">
+  const onCallKeys = new Set(['normalOnCall', 'weekendDayOnCall', 'weekendNightOnCall', 'holidayDayOnCall', 'holidayNightOnCall']);
+  const dutyRecords = records.filter((record) => data.departments.find((d) => String(d._id) === String(record.departmentId))?.workMode === 'DUTY');
+  const onCallRecords = records.filter((record) => data.departments.find((d) => String(d._id) === String(record.departmentId))?.workMode !== 'DUTY');
+  const dutyColumns = columns.filter((column) => !onCallKeys.has(column.key));
+  return <>{confirmDialog}
+    <Panel title={mode === 'approval' ? 'Approval · Select reporting period and department' : 'Reports · Select reporting period and department'}>
       <div className="form-grid three-columns">
         <Field label="Ethiopian year"><input type="number" value={filters.year} onChange={(e) => setFilters({ ...filters, year: Number(e.target.value) })} /></Field>
         <Field label="Month"><select value={filters.month} onChange={(e) => setFilters({ ...filters, month: Number(e.target.value) })}>{ETHIOPIAN_MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}</select></Field>
         <Field label="Department"><select value={filters.departmentId} onChange={(e) => setFilters({ ...filters, departmentId: e.target.value })}><option value="">All departments</option>{data.departments.map((d) => <option key={d._id} value={d._id}>{d.name}</option>)}</select></Field>
+        <Field label="Employee"><select value={filters.employeeId} onChange={(e) => setFilters({ ...filters, employeeId: e.target.value })}><option value="">All employees</option>{data.employees.filter((employee) => !filters.departmentId || String(employee.department?._id || employee.department) === String(filters.departmentId)).map((employee) => <option key={employee._id} value={employee._id}>{employee.fullName}</option>)}</select></Field>
         <Field label="Status"><select value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })}><option value="">All statuses</option><option value="SUBMITTED">Pending</option><option value="APPROVED">Approved</option><option value="REJECTED">Rejected</option></select></Field>
         <Field label="Search employee / department"><input value={filters.search} onChange={(e) => setFilters({ ...filters, search: e.target.value })} placeholder="Name, ID or department" /></Field>
         <Field label="Sort by"><select value={filters.sort} onChange={(e) => setFilters({ ...filters, sort: e.target.value })}><option value="employee">Employee</option><option value="department">Department</option><option value="payment">Payment (high to low)</option><option value="actualHours">Actual hours</option><option value="weightedHours">Weighted hours</option><option value="status">Status</option><option value="date">Updated date</option></select></Field>
       </div>
-      <div className="button-row"><Button onClick={load} disabled={loading}>{loading ? 'Loading…' : 'Load report'}</Button><Button variant="secondary" onClick={exportPrint}>Download printable Excel</Button><Button variant="secondary" onClick={exportAll}>Download all employee payment</Button><Button variant="secondary" onClick={generate}>Generate print report</Button></div>
+      <div className="button-row"><Button onClick={load} disabled={loading}>{loading ? 'Loading…' : 'Load report'}</Button>{mode === 'reports' && <><Button variant="secondary" onClick={exportPrint}>Download printable Excel</Button><Button variant="secondary" onClick={exportAll}>Download all employee payment</Button><Button variant="secondary" onClick={exportManagementSummary}>Download management summary</Button><Button variant="secondary" onClick={generate}>Generate print report</Button></>}</div>
       {message && <Notice type="info">{message}</Notice>}
+      {hasLoaded && records.length === 0 && filters.departmentId && <Notice type="warning">No overtime data for {data.departments.find((d) => String(d._id) === String(filters.departmentId))?.name || 'the selected department'} in {ETHIOPIAN_MONTHS[filters.month - 1]} {filters.year}. Select another month or department.</Notice>}
     </Panel>
-    <Panel title="Department hour limits and totals">
+    {mode === 'reports' && <Panel title="Monthly management summary"><p className="help-text">A management overview by department showing active staff, submitted records, pending/approved/rejected totals, actual and weighted hours, and payment totals by status. Use “Download management summary” above to save the same report as an Excel workbook.</p><div className="stats-grid"><StatCard label="Departments in report" value={summary.length} /><StatCard label="Employee records" value={records.length} /><StatCard label="Pending payment (ETB)" value={money(records.filter((r) => r.status === 'SUBMITTED').reduce((sum, r) => sum + Number(r.totalPayment || 0), 0))} /><StatCard label="Approved payment (ETB)" value={money(records.filter((r) => r.status === 'APPROVED').reduce((sum, r) => sum + Number(r.totalPayment || 0), 0))} /></div></Panel>}
+    {mode === 'approval' && <Panel title="Department hour limits and totals"><details className="report-collapsible"><summary>Show department hour limits and totals</summary>
       <DataTable columns={[
         { key: 'department', label: 'Department' }, { key: 'coverage', label: 'Coverage staff' }, { key: 'weekendDays', label: 'Weekend days' },
         { key: 'weekdayHolidays', label: 'Weekday holidays' }, { key: 'baselineHours', label: 'Baseline per staff' },
         { key: 'maximumHours', label: 'Department limit' }, { key: 'actualHours', label: 'Actual hours entered' },
         { key: 'weightedHours', label: 'Weighted payment hours' }, { key: 'payment', label: 'Total payment (ETB)', render: (r) => money(r.payment) }
       ]} rows={summary} />
-    </Panel>
-    <Panel title={`Employee overtime records (${records.length})`}>
-      <DataTable columns={columns} rows={records} />
-    </Panel>
+      </details></Panel>}
+    {mode === 'approval' && <Panel title={`Approval records (${records.length})`}>
+      <details className="report-collapsible"><summary>Duty overtime records ({dutyRecords.length})</summary><DataTable columns={dutyColumns} rows={dutyRecords} empty="No on-duty overtime records for this selection." /></details>
+      <details className="report-collapsible"><summary>On-call overtime records ({onCallRecords.length})</summary><DataTable columns={columns} rows={onCallRecords} empty="No on-call overtime records for this selection." /></details>
+    </Panel>}
+    {mode === 'reports' && <Panel title={`Monthly overtime report (${records.length})`}>
+      <DataTable columns={columns.filter((column) => column.key !== 'actions')} rows={records} />
+    </Panel>}
     {rejecting && <Modal title={`Reject ${rejecting.employeeName}`} onClose={() => setRejecting(null)} footer={<><Button variant="secondary" onClick={() => setRejecting(null)}>Cancel</Button><Button variant="danger" onClick={() => decide(rejecting, 'REJECTED', reason)} disabled={!reason.trim()}>Confirm rejection</Button></>}>
       <Field label="Rejection reason"><textarea rows="4" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Explain what must be corrected" /></Field>
     </Modal>}

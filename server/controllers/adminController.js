@@ -11,13 +11,15 @@ const bool = (value) => value === true || String(value).toLowerCase() === 'true'
 const isPrimary = (user) => Boolean(user.isPrimaryAdmin);
 
 export const getDashboard = asyncHandler(async (req, res) => {
-  const [departments, employees, users, records, bulkExcelEnabled, pdfDownloadEnabled] = await Promise.all([
+  const [departments, employees, users, records, bulkExcelEnabled, pdfDownloadEnabled, calendarEntryEnabled, secondaryAdminSettingsEnabled] = await Promise.all([
     Department.find().sort({ name: 1 }).lean(),
     Employee.find().populate('department', 'name').sort({ fullName: 1 }).lean(),
     User.find().populate('department', 'name').select('-passwordHash').sort({ username: 1 }).lean(),
     OvertimeRecord.find().populate('department homeDepartment', 'name').sort({ updatedAt: -1 }).limit(5000).lean(),
     getSetting('BULK_EXCEL_ENABLED', true),
-    getSetting('PDF_DOWNLOAD_ENABLED', true)
+    getSetting('PDF_DOWNLOAD_ENABLED', true),
+    getSetting('CALENDAR_ENTRY_ENABLED', false),
+    getSetting('SECONDARY_ADMIN_SETTINGS_ENABLED', false)
   ]);
   const active = (rows) => rows.filter((x) => x.status === 'ACTIVE').length;
   const pending = records.filter((r) => r.status === 'SUBMITTED');
@@ -36,7 +38,7 @@ export const getDashboard = asyncHandler(async (req, res) => {
       pendingPayment: pending.reduce((s, r) => s + r.totalPayment, 0),
       approvedPayment: approved.reduce((s, r) => s + r.totalPayment, 0)
     },
-    bulkExcelEnabled: bool(bulkExcelEnabled), pdfDownloadEnabled: bool(pdfDownloadEnabled), isPrimaryAdmin: req.user.isPrimaryAdmin,
+    bulkExcelEnabled: bool(bulkExcelEnabled), pdfDownloadEnabled: bool(pdfDownloadEnabled), calendarEntryEnabled: bool(calendarEntryEnabled), secondaryAdminSettingsEnabled: bool(secondaryAdminSettingsEnabled), canAccessSystemSettings: Boolean(req.user.isPrimaryAdmin || secondaryAdminSettingsEnabled), isPrimaryAdmin: req.user.isPrimaryAdmin,
     recentRecords: records.slice(0, 8).map((r) => ({ ...r, departmentName: r.department?.name || '', homeDepartmentName: r.homeDepartment?.name || '' }))
   } });
 });
@@ -84,6 +86,26 @@ export const getDataSheetMonth = asyncHandler(async (req, res) => {
     .sort({ 'department.name': 1, employeeNameSnapshot: 1 }).lean();
   if (!records.length) throw new AppError('This monthly data log does not exist or has already been deleted.', 404);
   res.json({ success: true, year, month, records });
+});
+
+
+export const searchDataSheets = asyncHandler(async (req, res) => {
+  requirePrimaryAdmin(req);
+  const year = Number(req.query.year);
+  const month = req.query.month === '' || req.query.month == null ? null : Number(req.query.month);
+  const departmentId = String(req.query.departmentId || '').trim();
+  const employeeId = String(req.query.employeeId || '').trim();
+  if (!Number.isInteger(year) || year < 1900) throw new AppError('Select a valid Ethiopian year.');
+  if (month !== null && (!Number.isInteger(month) || month < 1 || month > 13)) throw new AppError('Select a valid Ethiopian month.');
+  if (departmentId && !mongoose.isValidObjectId(departmentId)) throw new AppError('Invalid department selection.');
+  if (employeeId && !mongoose.isValidObjectId(employeeId)) throw new AppError('Invalid employee selection.');
+  const filter = { ethiopianYear: year };
+  if (month !== null) filter.ethiopianMonth = month;
+  if (departmentId) filter.department = departmentId;
+  if (employeeId) filter.employee = employeeId;
+  if (employeeId && !departmentId) throw new AppError('Choose the employee department before searching for an employee.');
+  const records = await OvertimeRecord.find(filter).populate('department homeDepartment', 'name').sort({ ethiopianMonth: 1, 'department.name': 1, employeeNameSnapshot: 1 }).lean();
+  res.json({ success: true, year, month, filters: { departmentId, employeeId }, records });
 });
 
 async function permanentlyDeleteOvertimeLogs(filter, user, entity, details) {
@@ -400,4 +422,24 @@ export const getAuditLog = asyncHandler(async (req, res) => {
   const { AuditLog } = await import('../models/index.js');
   const logs = await AuditLog.find().sort({ createdAt: -1 }).limit(300).lean();
   res.json({ success: true, logs });
+});
+
+
+export const updateCalendarEntrySetting = asyncHandler(async (req, res) => {
+  const enabled = req.body.enabled === true || String(req.body.enabled).toLowerCase() === 'true';
+  await setSetting('CALENDAR_ENTRY_ENABLED', enabled, req.user._id, 'Allow department calendar-based overtime entry');
+  const verified = await getSetting('CALENDAR_ENTRY_ENABLED', false);
+  if (Boolean(verified) !== enabled) throw new AppError('Calendar entry setting read-back did not match the requested value.', 500);
+  await audit(req.user, 'SET_CALENDAR_ENTRY', 'SystemSetting', 'CALENDAR_ENTRY_ENABLED', { enabled });
+  res.json({ success: true, enabled: Boolean(verified), verified: true });
+});
+
+export const updateSecondaryAdminSettingsAccess = asyncHandler(async (req, res) => {
+  if (!req.user.isPrimaryAdmin) throw new AppError('Only the primary administrator can change secondary administrator settings access.', 403);
+  const enabled = req.body.enabled === true || String(req.body.enabled).toLowerCase() === 'true';
+  await setSetting('SECONDARY_ADMIN_SETTINGS_ENABLED', enabled, req.user._id, 'Allow secondary administrators to access System Settings');
+  const verified = await getSetting('SECONDARY_ADMIN_SETTINGS_ENABLED', false);
+  if (Boolean(verified) !== enabled) throw new AppError('Secondary administrator settings access read-back failed.', 500);
+  await audit(req.user, 'SET_SECONDARY_ADMIN_SETTINGS_ACCESS', 'SystemSetting', 'SECONDARY_ADMIN_SETTINGS_ENABLED', { enabled });
+  res.json({ success: true, enabled: Boolean(verified), verified: true });
 });

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 
 export function Panel({ title, actions, children, className = '' }) {
   return <section className={`panel ${className}`}>
@@ -51,3 +51,16 @@ export function StatusPill({ status }) {
 }
 
 export function Loading({ label = 'Loading…' }) { return <div className="loading">{label}</div>; }
+
+export function useConfirmDialog() {
+  const [config, setConfig] = useState(null);
+  const resolver = useRef(null);
+  const confirm = useCallback((message, title = 'Please confirm', confirmLabel = 'Confirm') => new Promise((resolve) => {
+    resolver.current = resolve; setConfig({ message, title, confirmLabel });
+  }), []);
+  const finish = (value) => { resolver.current?.(value); resolver.current = null; setConfig(null); };
+  const dialog = config ? <Modal title={config.title} onClose={() => finish(false)} footer={<><Button variant="secondary" onClick={() => finish(false)}>Cancel</Button><Button variant="danger" onClick={() => finish(true)}>{config.confirmLabel}</Button></>}>
+    <p>{config.message}</p>
+  </Modal> : null;
+  return { confirm, confirmDialog: dialog };
+}

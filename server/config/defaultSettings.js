@@ -11,6 +11,8 @@ const DEFAULTS = [
   ['CALENDAR', 'ETHIOPIAN', 'Calendar used by the application'],
   ['BULK_EXCEL_ENABLED', true, 'Allow department Excel template download and upload'],
   ['PDF_DOWNLOAD_ENABLED', true, 'Allow department users to download approved monthly PDF reports'],
+  ['CALENDAR_ENTRY_ENABLED', false, 'Allow department users to submit overtime using the calendar entry method'],
+  ['SECONDARY_ADMIN_SETTINGS_ENABLED', false, 'Allow secondary administrators to access System Settings'],
   ['PRIMARY_ADMIN_ID', '', 'Protected first administrator']
 ];
 

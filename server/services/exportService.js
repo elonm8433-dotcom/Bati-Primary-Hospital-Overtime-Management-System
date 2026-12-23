@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getPrintReportSections, getAllEmployeePaymentRows } from './reportService.js';
+import { Department, Employee, OvertimeRecord } from '../models/index.js';
 import { ETHIOPIAN_MONTHS } from '../../shared/constants/overtime.js';
 import AppError from '../utils/AppError.js';
 
@@ -217,6 +218,47 @@ export async function createDepartmentTemplateXlsx(department, employees, year, 
     }
     if (rowNumber > (admin ? 1 : 6)) row.eachCell((cell) => { cell.alignment = { vertical: 'middle', wrapText: true }; });
   });
+  return Buffer.from(await workbook.xlsx.writeBuffer());
+}
+
+
+export async function createAdminManagementSummaryXlsx(year, month, departmentId = '') {
+  const [departments, employees, records] = await Promise.all([
+    Department.find({ status: 'ACTIVE', ...(departmentId ? { _id: departmentId } : {}) }).sort({ name: 1 }).lean(),
+    Employee.find({ status: 'ACTIVE' }).lean(),
+    OvertimeRecord.find({ ethiopianYear: Number(year), ethiopianMonth: Number(month) }).lean()
+  ]);
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = 'Bati Primary Hospital';
+  workbook.subject = `Monthly management summary ${year}/${month}`;
+  const sheet = workbook.addWorksheet('Management Summary');
+  sheet.addRow([`BATI PRIMARY HOSPITAL — MONTHLY OVERTIME MANAGEMENT SUMMARY`]);
+  sheet.addRow([`Ethiopian period: ${year}/${month} · ${ETHIOPIAN_MONTHS[Number(month) - 1]}`]);
+  sheet.addRow([]);
+  sheet.addRow(['Department', 'Active employees', 'Records', 'Pending', 'Approved', 'Rejected', 'Actual hours', 'Weighted hours', 'Pending payment (ETB)', 'Approved payment (ETB)', 'Rejected payment (ETB)']);
+  const totals = { employees: 0, records: 0, pending: 0, approved: 0, rejected: 0, actual: 0, weighted: 0, pendingPay: 0, approvedPay: 0, rejectedPay: 0 };
+  for (const department of departments) {
+    const deptEmployees = employees.filter((e) => String(e.department) === String(department._id));
+    const deptRecords = records.filter((r) => (!r.isVisitor && String(r.department) === String(department._id)) || (r.isVisitor && String(r.homeDepartment) === String(department._id)));
+    const count = (status) => deptRecords.filter((r) => r.status === status).length;
+    const sum = (status, field) => deptRecords.filter((r) => !status || r.status === status).reduce((n, r) => n + Number(r[field] || 0), 0);
+    const row = [department.name, deptEmployees.length, deptRecords.length, count('SUBMITTED'), count('APPROVED'), count('REJECTED'), sum('', 'actualHours'), deptRecords.reduce((n, r) => n + Number(r.weightedHours || 0) + Number(r.onCallWeightedHours || 0), 0), sum('SUBMITTED', 'totalPayment'), sum('APPROVED', 'totalPayment'), sum('REJECTED', 'totalPayment')];
+    sheet.addRow(row);
+    totals.employees += row[1]; totals.records += row[2]; totals.pending += row[3]; totals.approved += row[4]; totals.rejected += row[5]; totals.actual += row[6]; totals.weighted += row[7]; totals.pendingPay += row[8]; totals.approvedPay += row[9]; totals.rejectedPay += row[10];
+  }
+  const totalRow = sheet.addRow(['TOTAL', totals.employees, totals.records, totals.pending, totals.approved, totals.rejected, totals.actual, totals.weighted, totals.pendingPay, totals.approvedPay, totals.rejectedPay]);
+  totalRow.font = { bold: true };
+  sheet.mergeCells('A1:K1'); sheet.mergeCells('A2:K2');
+  sheet.getRow(1).font = { bold: true, size: 16, color: { argb: 'FFFFFFFF' } };
+  sheet.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF17365D' } };
+  sheet.getRow(1).height = 30;
+  sheet.getRow(2).font = { bold: true, size: 11 };
+  const header = sheet.getRow(4); header.font = { bold: true, color: { argb: 'FFFFFFFF' } }; header.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF24527A' } }; header.height = 40; header.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+  sheet.columns = [{ width: 28 }, { width: 16 }, { width: 12 }, { width: 12 }, { width: 12 }, { width: 12 }, { width: 15 }, { width: 16 }, { width: 22 }, { width: 22 }, { width: 22 }];
+  sheet.views = [{ state: 'frozen', ySplit: 4 }];
+  sheet.autoFilter = { from: { row: 4, column: 1 }, to: { row: Math.max(4, sheet.rowCount), column: 11 } };
+  sheet.eachRow((row, index) => { row.eachCell((cell) => { cell.alignment = { vertical: 'middle', wrapText: true }; cell.border = { bottom: { style: 'thin', color: { argb: 'FFDCE2EA' } } }; }); if (index > 4) for (let c = 7; c <= 11; c += 1) row.getCell(c).numFmt = '#,##0.00'; });
+  sheet.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
   return Buffer.from(await workbook.xlsx.writeBuffer());
 }
 

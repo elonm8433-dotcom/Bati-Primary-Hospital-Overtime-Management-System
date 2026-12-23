@@ -4,7 +4,7 @@ import AppError from '../utils/AppError.js';
 import {
   getDepartmentEntryContext, previewDepartmentOvertime, submitDepartmentOvertime,
   adminInsertOvertime, listOvertimeRecords, getRecordHistory,
-  reviewOvertimeRecord, returnApprovedToPending, resetSubmissionCount, getVisitorAccess, serializeRecord
+  reviewOvertimeRecord, returnApprovedToPending, resetSubmissionCount, getVisitorAccess, serializeRecord, submitCalendarOvertime
 } from '../services/overtimeService.js';
 import { importOvertimeWorkbook, createOvertimeTemplateBuffer } from '../services/excelImportService.js';
 import { audit } from '../services/auditService.js';
@@ -22,6 +22,11 @@ export const preview = asyncHandler(async (req, res) => {
 
 export const submit = asyncHandler(async (req, res) => {
   const data = await submitDepartmentOvertime(req.user, req.body);
+  res.status(201).json({ success: true, data });
+});
+
+export const submitCalendar = asyncHandler(async (req, res) => {
+  const data = await submitCalendarOvertime(req.user, req.body);
   res.status(201).json({ success: true, data });
 });
 

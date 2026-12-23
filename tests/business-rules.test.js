@@ -8,6 +8,7 @@ import {
   isEthiopianLeapYear, isValidEthiopianDate, monthCalendar, monthlyDepartmentLimit, weekdayHolidayCount
 } from '../shared/calculations/ethiopianCalendar.js';
 import { OVERTIME_KEYS, MAX_SUBMISSIONS, ETHIOPIAN_MONTHS } from '../shared/constants/overtime.js';
+import { mapCalendarAssignments } from '../shared/calculations/calendarEntry.js';
 
 const zero = Object.fromEntries(OVERTIME_KEYS.map((key) => [key, 0]));
 
@@ -83,4 +84,83 @@ test('a holiday on a weekend does not increase weekday-holiday count', () => {
   const saturday = { ethiopianYear: 2019, ethiopianMonth: 4, ethiopianDay: 3 };
   assert.equal(weekdayHolidayCount([saturday]), 0);
   assert.equal(monthlyDepartmentLimit(2019, 4, [saturday], 1).departmentLimit, 522);
+});
+
+
+test('on-duty calendar maps weekday, weekend, and holiday slots into existing overtime categories', () => {
+  const kinds = new Map([[1, 'NORMAL'], [2, 'WEEKEND'], [3, 'HOLIDAY']]);
+  const mapped = mapCalendarAssignments([
+    { employeeId: 'a', day: 1, slot: 'NORMAL' },
+    { employeeId: 'a', day: 2, slot: 'DAY' },
+    { employeeId: 'b', day: 2, slot: 'NIGHT' },
+    { employeeId: 'b', day: 3, slot: 'DAY' },
+    { employeeId: 'b', day: 3, slot: 'NIGHT' }
+  ], 'DUTY', kinds, 1);
+  assert.equal(mapped.byEmployee.get('a').NormalNight, 1);
+  assert.equal(mapped.byEmployee.get('a').WeekendDay, 1);
+  assert.equal(mapped.byEmployee.get('b').WeekendNight, 1);
+  assert.equal(mapped.byEmployee.get('b').HolidayDay, 1);
+  assert.equal(mapped.byEmployee.get('b').HolidayNight, 1);
+});
+
+test('on-call calendar maps selections to existing on-call calculation fields', () => {
+  const kinds = new Map([[1, 'NORMAL'], [2, 'WEEKEND'], [3, 'HOLIDAY']]);
+  const mapped = mapCalendarAssignments([
+    { employeeId: 'a', day: 1, slot: 'NORMAL' },
+    { employeeId: 'a', day: 2, slot: 'DAY' },
+    { employeeId: 'b', day: 2, slot: 'NIGHT' },
+    { employeeId: 'b', day: 3, slot: 'DAY' },
+    { employeeId: 'b', day: 3, slot: 'NIGHT' }
+  ], 'ONCALL', kinds, 1);
+  assert.equal(mapped.byEmployee.get('a').NormalNightOnCall, 1);
+  assert.equal(mapped.byEmployee.get('a').WeekendDayOnCall, 1);
+  assert.equal(mapped.byEmployee.get('b').WeekendNightOnCall, 1);
+  assert.equal(mapped.byEmployee.get('b').HolidayDayOnCall, 1);
+  assert.equal(mapped.byEmployee.get('b').HolidayNightOnCall, 1);
+});
+
+test('calendar entry enforces independent per-day and per-shift employee coverage', () => {
+  const kinds = new Map([[1, 'NORMAL'], [2, 'WEEKEND']]);
+  assert.throws(() => mapCalendarAssignments([
+    { employeeId: 'a', day: 1, slot: 'NORMAL' },
+    { employeeId: 'b', day: 1, slot: 'NORMAL' }
+  ], 'DUTY', kinds, 1), /Maximum employee coverage/);
+  assert.doesNotThrow(() => mapCalendarAssignments([
+    { employeeId: 'a', day: 2, slot: 'DAY' },
+    { employeeId: 'b', day: 2, slot: 'NIGHT' }
+  ], 'DUTY', kinds, 1));
+});
+
+test('on-call calendar normal-day markers map selected shifts to normal duty categories', () => {
+  const dayKinds = new Map([[1, 'NORMAL'], [2, 'WEEKEND'], [3, 'HOLIDAY']]);
+  const result = mapCalendarAssignments([
+    { employeeId: 'employee-1', day: 1, slot: 'NORMAL' },
+    { employeeId: 'employee-1', day: 2, slot: 'DAY' },
+    { employeeId: 'employee-1', day: 3, slot: 'NIGHT' }
+  ], 'ONCALL', dayKinds, 1, [1], [{ day: 3, slot: 'NIGHT' }]);
+  const values = result.byEmployee.get('employee-1');
+  assert.equal(values.NormalNight, 1);
+  assert.equal(values.WeekendDayOnCall, 1);
+  assert.equal(values.HolidayNight, 1);
+  assert.equal(values.NormalNightOnCall, 0);
+  assert.equal(values.HolidayNightOnCall, 0);
+});
+
+
+test('on-call weekend and holiday day/night markers operate independently', () => {
+  const dayKinds = new Map([[1, 'WEEKEND'], [2, 'HOLIDAY']]);
+  const result = mapCalendarAssignments([
+    { employeeId: 'employee-1', day: 1, slot: 'DAY' },
+    { employeeId: 'employee-1', day: 1, slot: 'NIGHT' },
+    { employeeId: 'employee-1', day: 2, slot: 'DAY' },
+    { employeeId: 'employee-1', day: 2, slot: 'NIGHT' }
+  ], 'ONCALL', dayKinds, 1, [], [
+    { day: 1, slot: 'DAY' },
+    { day: 2, slot: 'NIGHT' }
+  ]);
+  const values = result.byEmployee.get('employee-1');
+  assert.equal(values.WeekendDay, 1);
+  assert.equal(values.WeekendNightOnCall, 1);
+  assert.equal(values.HolidayDayOnCall, 1);
+  assert.equal(values.HolidayNight, 1);
 });

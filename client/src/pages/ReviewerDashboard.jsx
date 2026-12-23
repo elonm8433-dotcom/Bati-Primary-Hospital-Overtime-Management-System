@@ -18,7 +18,7 @@ export default function ReviewerDashboard({ user, onChangePassword }) {
   const reload = async () => {
     setLoading(true); setMessage('');
     try {
-      const result = await api('/reviewer/overview');
+      const result = await api(`/reviewer/overview?${queryString(period)}`);
       setSummary(result.summary); setDepartments(result.departmentsList || []);
     } catch (error) { setMessage(error.message); }
     finally { setLoading(false); }
@@ -39,7 +39,9 @@ export default function ReviewerDashboard({ user, onChangePassword }) {
       <button className={tab === 'payments' ? 'active' : ''} onClick={() => setTab('payments')}>All Employee Payment</button>
     </div>
     {message && <Notice type="error">{message}</Notice>}
-    {tab === 'overview' && <Panel title="Limited system overview" actions={<Button variant="secondary" onClick={reload}>Refresh</Button>}>
+    {tab === 'overview' && <Panel title="Limited system overview" actions={<Button variant="secondary" onClick={reload}>Load selected period</Button>}>
+      <PeriodFields year={period.year} month={period.month} onYear={(year) => setPeriod((old) => ({ ...old, year }))} onMonth={(month) => setPeriod((old) => ({ ...old, month }))} />
+      <p className="help-text">Overtime submission status and payment totals below are filtered to Ethiopian {period.year}/{period.month}.</p>
       {loading ? <Loading /> : summary && <div className="stats-grid">
         <StatCard label="Active departments" value={summary.departments} />
         <StatCard label="Active employees" value={summary.employees} />

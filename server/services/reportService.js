@@ -27,9 +27,10 @@ export async function getMonthlyDepartmentSummary(year, month, selectedDepartmen
   });
 }
 
-export async function getAdminReportRows({ year, month, departmentId = '', status = '', search = '', sort = 'employee' }) {
+export async function getAdminReportRows({ year, month, departmentId = '', employeeId = '', status = '', search = '', sort = 'department' }) {
   const filter = { ethiopianYear: Number(year), ethiopianMonth: Number(month) };
   if (status) filter.status = status === 'PENDING' ? 'SUBMITTED' : status;
+  if (employeeId) filter.employee = employeeId;
   if (departmentId) filter.$or = [{ department: departmentId }, { homeDepartment: departmentId, isVisitor: true }];
   let records = await OvertimeRecord.find(filter).populate('department homeDepartment', 'name').lean();
   if (search) {
