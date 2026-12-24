@@ -16,7 +16,6 @@ const statusText = (status) => status === 'SUBMITTED' ? 'PENDING' : status;
 
 export default function AdminDashboard({ user, onLogout, onChangePassword, onRefresh, sidebarCollapsed = false, onSidebarCollapseChange }) {
   const [tab, setTab] = useState('overview');
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const desktopSidebarCollapsed = sidebarCollapsed;
   const [dashboard, setDashboard] = useState(null);
   const [error, setError] = useState('');
@@ -33,15 +32,15 @@ export default function AdminDashboard({ user, onLogout, onChangePassword, onRef
     ...(user.isPrimaryAdmin ? [['datasheet', 'Data Sheet', '▤']] : [])
   ];
   if (!dashboard && !error) return <div className="page-shell"><Panel><Loading label="Loading administrator dashboard…" /></Panel></div>;
-  return <div className={`admin-layout ${mobileNavOpen ? 'admin-nav-expanded' : ''} ${desktopSidebarCollapsed ? 'admin-sidebar-collapsed' : ''}`}>
+  return <div className={`admin-layout ${desktopSidebarCollapsed ? 'admin-sidebar-collapsed' : 'admin-sidebar-expanded'}`}>
     <aside className="admin-sidebar">
       <div className="admin-sidebar-brand">
         <span className="admin-brand-mark">BH</span>
         <span className="admin-brand-copy"><strong>BATI HOSPITAL</strong><small>ADMIN CONTROL</small></span>
-        <button className="admin-nav-toggle" type="button" aria-label="Expand or collapse sidebar" title="Collapse or expand menu" onClick={() => { if (window.matchMedia('(max-width: 760px)').matches) setMobileNavOpen((open) => !open); else onSidebarCollapseChange?.(!desktopSidebarCollapsed); }}>☰</button>
+        <button className="admin-nav-toggle" type="button" aria-label="Expand or collapse sidebar" title="Collapse or expand menu" onClick={() => onSidebarCollapseChange?.(!desktopSidebarCollapsed)}>☰</button>
       </div>
       <nav className="admin-nav" aria-label="Administrator navigation">
-        {tabs.map(([key, label, icon]) => <button key={key} type="button" title={label} aria-label={label} className={tab === key ? 'active' : ''} onClick={() => { setTab(key); setMobileNavOpen(false); }}>
+        {tabs.map(([key, label, icon]) => <button key={key} type="button" title={label} aria-label={label} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>
           <span className="admin-nav-icon">{icon}</span><span className="admin-nav-label">{label}</span>
         </button>)}
       </nav>
@@ -234,6 +233,7 @@ function DataSheetPage({ onReload, data }) {
   const [selectedYear, setSelectedYear] = useState(null);
   const [selectedMonth, setSelectedMonth] = useState(null);
   const [records, setRecords] = useState([]);
+  const [monthlyDepartmentSearch, setMonthlyDepartmentSearch] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [searchYear, setSearchYear] = useState(today().year);
@@ -243,7 +243,7 @@ function DataSheetPage({ onReload, data }) {
   const [departmentSearchText, setDepartmentSearchText] = useState('');
   const [employeeSearchText, setEmployeeSearchText] = useState('');
   const [searchResults, setSearchResults] = useState(null);
-  const searchEmployees = (data?.employees || []).filter((e) => (!searchDepartment || String(e.department?._id || e.department) === String(searchDepartment)) && `${e.fullName}`.toLowerCase().includes(employeeSearchText.toLowerCase()));
+  const searchEmployees = (data?.employees || []).filter((e) => (!searchDepartment || String(e.department?._id || e.department) === String(searchDepartment)) && `${e.fullName} ${e.department?.name || ''}`.toLowerCase().includes(employeeSearchText.toLowerCase()));
   const searchDepartments = (data?.departments || []).filter((d) => d.name.toLowerCase().includes(departmentSearchText.toLowerCase()));
   const runDataSearch = async () => {
     setBusy(true); setMessage('');
@@ -259,7 +259,7 @@ function DataSheetPage({ onReload, data }) {
     setBusy(true); setMessage('');
     try {
       const result = await api(`/admin/data-sheets/${year}/${month}`);
-      setSelectedYear(year); setSelectedMonth(month); setRecords(result.records || []);
+      setSelectedYear(year); setSelectedMonth(month); setRecords(result.records || []); setMonthlyDepartmentSearch('');
     } catch (e) { setMessage(e.message); }
     finally { setBusy(false); }
   };
@@ -330,12 +330,12 @@ function DataSheetPage({ onReload, data }) {
   const selectedSheet = sheets.find((sheet) => sheet.year === selectedYear);
   return <>{confirmDialog}
     <Panel title="Search overtime data · all 13 Ethiopian months">
-      <p className="help-text">Choose a year. Leave month empty to search all 13 months. Select a department to see all its employees; optionally select one employee to narrow the results.</p>
+      <p className="help-text">Choose a year and optionally a month or department. Employee search works across all departments, or narrows to the selected department. After opening a monthly archive, use its department search to filter that month's records.</p>
       <div className="form-grid three-columns">
         <Field label="Ethiopian year"><input type="number" min="1900" value={searchYear} onChange={(e) => setSearchYear(Number(e.target.value))} /></Field>
         <Field label="Month (optional)"><select value={searchMonth} onChange={(e) => { setSearchMonth(e.target.value); setSearchResults(null); }}><option value="">All 13 months</option>{ETHIOPIAN_MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}</select></Field>
         <Field label="Search department"><input value={departmentSearchText} onChange={(e) => { setDepartmentSearchText(e.target.value); setSearchDepartment(''); setSearchEmployee(''); setSearchResults(null); }} placeholder="Type department name" /><select value={searchDepartment} onChange={(e) => { setSearchDepartment(e.target.value); setSearchEmployee(''); setSearchResults(null); }}><option value="">All departments</option>{searchDepartments.map((d) => <option key={d._id} value={d._id}>{d.name}</option>)}</select></Field>
-        <Field label="Search employee (optional)"><input value={employeeSearchText} onChange={(e) => { setEmployeeSearchText(e.target.value); setSearchEmployee(''); setSearchResults(null); }} placeholder="Type employee name" disabled={!searchDepartment} /><select value={searchEmployee} onChange={(e) => setSearchEmployee(e.target.value)} disabled={!searchDepartment}><option value="">All employees in department</option>{searchEmployees.map((e) => <option key={e._id} value={e._id}>{e.fullName}</option>)}</select></Field>
+        <Field label="Search employee (optional)"><input value={employeeSearchText} onChange={(e) => { setEmployeeSearchText(e.target.value); setSearchEmployee(''); setSearchResults(null); }} placeholder="Type employee name (all departments)" /><select value={searchEmployee} onChange={(e) => setSearchEmployee(e.target.value)}><option value="">All matching employees</option>{searchEmployees.map((e) => <option key={e._id} value={e._id}>{e.fullName} — {e.department?.name || 'No department'}</option>)}</select></Field>
       </div>
       <div className="button-row"><Button disabled={busy || !Number.isInteger(Number(searchYear)) || searchYear < 1900} onClick={runDataSearch}>{busy ? 'Searching…' : 'Search data'}</Button><Button variant="secondary" disabled={busy} onClick={() => { setSearchMonth(''); setSearchDepartment(''); setSearchEmployee(''); setDepartmentSearchText(''); setEmployeeSearchText(''); setSearchResults(null); }}>Clear filters</Button></div>
       {searchResults && <><div className="datasheet-detail-summary"><span>{searchResults.length} record(s) found</span><span>{searchMonth ? ETHIOPIAN_MONTHS[Number(searchMonth) - 1] : 'All months'} · Ethiopian year {searchYear}</span></div><DataTable columns={[
@@ -367,8 +367,9 @@ function DataSheetPage({ onReload, data }) {
       <div className="button-row"><Button variant="danger" disabled={busy} onClick={() => deleteYear(selectedYear)}>Delete entire {selectedYear} data sheet</Button></div>
     </Panel>}
     {selectedMonth && <Panel title={`${ETHIOPIAN_MONTHS[selectedMonth - 1]}-${selectedYear} · Monthly data log`}>
-      <div className="datasheet-detail-summary"><span>{records.length} overtime record(s)</span><span>{departments.length} department(s)</span></div>
-      {departments.map((department) => {
+      <Field label={`Search department in ${ETHIOPIAN_MONTHS[selectedMonth - 1]}-${selectedYear}`}><input value={monthlyDepartmentSearch} onChange={(e) => setMonthlyDepartmentSearch(e.target.value)} placeholder="Type department name" /></Field>
+      <div className="datasheet-detail-summary"><span>{records.length} overtime record(s)</span><span>{departments.length} department(s)</span><span>{departments.filter((d) => d.name.toLowerCase().includes(monthlyDepartmentSearch.toLowerCase())).length} department(s) shown</span></div>
+      {departments.filter((d) => d.name.toLowerCase().includes(monthlyDepartmentSearch.toLowerCase())).map((department) => {
         const group = records.filter((r) => String(r.department?._id || r.department || 'unknown') === department.id);
         const employees = [...new Map(group.map((r) => [String(r.employee?._id || r.employee || r.employeeNameSnapshot), {
           id: String(r.employee?._id || r.employee || ''), name: r.employeeNameSnapshot || 'Unnamed employee'
@@ -386,7 +387,7 @@ function DataSheetPage({ onReload, data }) {
           ]} rows={group} />
         </section>;
       })}
-      <div className="button-row"><Button variant="danger" disabled={busy} onClick={deleteMonth}>Delete this monthly data log permanently</Button><Button variant="secondary" disabled={busy} onClick={() => { setSelectedMonth(null); setRecords([]); }}>Back to monthly logs</Button></div>
+      <div className="button-row"><Button variant="danger" disabled={busy} onClick={deleteMonth}>Delete this monthly data log permanently</Button><Button variant="secondary" disabled={busy} onClick={() => { setSelectedMonth(null); setRecords([]); setMonthlyDepartmentSearch(''); }}>Back to monthly logs</Button></div>
       <p className="help-text">Permanent deletion cannot be reversed. Download and store the required report outside the system before deleting this log.</p>
     </Panel>}
     {busy && <Panel><Loading label="Processing data sheet…" /></Panel>}
@@ -475,25 +476,26 @@ function SystemSettingsPage({ data, onReload }) {
   const [month, setMonth] = useState(today().month);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [savingSettings, setSavingSettings] = useState({ excel: false, pdf: false });
   useEffect(() => setEnabled(Boolean(data.bulkExcelEnabled)), [data.bulkExcelEnabled]);
   useEffect(() => setPdfEnabled(data.pdfDownloadEnabled !== false), [data.pdfDownloadEnabled]);
   useEffect(() => setCalendarEnabled(Boolean(data.calendarEntryEnabled)), [data.calendarEntryEnabled]);
   useEffect(() => setSecondarySettingsEnabled(Boolean(data.secondaryAdminSettingsEnabled)), [data.secondaryAdminSettingsEnabled]);
   const matches = data.employees.filter((e) => `${e.fullName} ${e.department?.name || ''} ${e._id}`.toLowerCase().includes(search.toLowerCase()));
   const saveSetting = async () => {
-    setBusy(true); setMessage('');
+    setSavingSettings((current) => ({ ...current, excel: true })); setMessage('');
     try { await api('/settings/bulk-excel', { method: 'PUT', body: { enabled } }); await onReload(); setMessage(`Department Excel upload is now ${enabled ? 'enabled' : 'disabled'}.`); }
-    catch (e) { setMessage(e.message); } finally { setBusy(false); }
+    catch (e) { setMessage(e.message); } finally { setSavingSettings((current) => ({ ...current, excel: false })); }
   };
   const togglePdfSetting = async () => {
     const nextEnabled = !pdfEnabled;
-    setBusy(true); setMessage('');
+    setSavingSettings((current) => ({ ...current, pdf: true })); setMessage('');
     try {
       await api('/settings/pdf-download', { method: 'PUT', body: { enabled: nextEnabled } });
       setPdfEnabled(nextEnabled);
       await onReload();
       setMessage(`Department user PDF downloads are now ${nextEnabled ? 'enabled' : 'disabled'}.`);
-    } catch (e) { setMessage(e.message); } finally { setBusy(false); }
+    } catch (e) { setMessage(e.message); } finally { setSavingSettings((current) => ({ ...current, pdf: false })); }
   };
   const saveCalendarSetting = async () => {
     setBusy(true); setMessage('');
@@ -515,11 +517,11 @@ function SystemSettingsPage({ data, onReload }) {
     <Panel title="Department Excel upload control">
       <p className="help-text">Enable or disable monthly Excel template download and upload for all department accounts.</p>
       <div className="settings-toggle-row"><div><b>Department Excel upload</b><span>{enabled ? 'Enabled — department users can download and upload templates.' : 'Disabled — department users cannot use Excel upload.'}</span></div><label className="settings-switch"><input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /><span /></label></div>
-      <div className="button-row"><Button disabled={busy || enabled === Boolean(data.bulkExcelEnabled)} onClick={saveSetting}>{busy ? 'Saving…' : 'Save Excel setting'}</Button></div>
+      <div className="button-row"><Button disabled={savingSettings.excel || enabled === Boolean(data.bulkExcelEnabled)} onClick={saveSetting}>{savingSettings.excel ? 'Saving Excel setting…' : 'Save Excel setting'}</Button></div>
     </Panel>
     <Panel title="Department user PDF download control">
       <p className="help-text">Control whether department users can see and download the approved monthly PDF report. When disabled, the PDF download button is hidden and direct download requests are blocked.</p>
-      <div className="settings-toggle-row"><div><b>User PDF download</b><span>{pdfEnabled ? 'Enabled — department users can see the PDF download button when their monthly report is approved.' : 'Disabled — department users cannot see or download the PDF report.'}</span></div><Button disabled={busy} variant={pdfEnabled ? 'danger' : 'success'} onClick={togglePdfSetting}>{pdfEnabled ? 'Disable user PDF download' : 'Enable user PDF download'}</Button></div>
+      <div className="settings-toggle-row"><div><b>User PDF download</b><span>{pdfEnabled ? 'Enabled — department users can see the PDF download button when their monthly report is approved.' : 'Disabled — department users cannot see or download the PDF report.'}</span></div><Button disabled={savingSettings.pdf} variant={pdfEnabled ? 'danger' : 'success'} onClick={togglePdfSetting}>{savingSettings.pdf ? 'Saving PDF setting…' : pdfEnabled ? 'Disable user PDF download' : 'Enable user PDF download'}</Button></div>
     </Panel>
     <Panel title="Calendar-based department overtime entry">
       <p className="help-text">When enabled, department users can choose calendar entry. The system automatically shows an on-duty or on-call calendar based on the department's configured work type. Visitor employees remain excluded.</p>

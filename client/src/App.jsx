@@ -13,7 +13,7 @@ export default function App() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [passwordScreen, setPasswordScreen] = useState(false);
   const [error, setError] = useState('');
-  const [adminSidebarCollapsed, setAdminSidebarCollapsed] = useState(false);
+  const [adminSidebarCollapsed, setAdminSidebarCollapsed] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches);
 
   const enrichUser = useCallback(async (candidate) => {
     if (!candidate) return null;
