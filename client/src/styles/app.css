@@ -398,3 +398,19 @@ tbody tr:hover {background:#f6f9fd}
 :root[data-theme="dark"] .admin-user-chip{background:#263449;color:#e2e8f0}
 :root[data-theme="dark"] .column-visibility-menu label{color:#e2e8f0}
 :root[data-theme="dark"] .global-search-results>p{color:#cbd5e1}
+
+/* Admin user list: keep horizontal navigation available while scrolling the page. */
+.table-pagination {display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:11px 2px 2px;color:var(--muted);font-size:12px}
+.table-pagination-actions {display:flex;align-items:center;gap:9px}
+.table-pagination-actions button {border:1px solid var(--line);border-radius:7px;background:#f8fafc;color:#17365d;padding:7px 11px;font-size:12px;font-weight:700}
+.table-pagination-actions button:disabled {opacity:.45;cursor:not-allowed}
+.floating-table-scroll {position:fixed;left:50%;bottom:12px;transform:translateX(-50%);z-index:30;width:min(900px,calc(100vw - 28px));padding:7px 12px 5px;border:1px solid #cbd5e1;border-radius:11px;background:rgba(248,250,252,.97);box-shadow:0 5px 22px rgba(15,23,42,.2);display:flex;align-items:center;gap:10px;backdrop-filter:blur(8px)}
+.floating-table-scroll-track {overflow-x:auto;overflow-y:hidden;flex:1;min-width:0;height:13px;scrollbar-width:thin;scrollbar-color:#647f9d #e2e8f0;cursor:ew-resize}
+.floating-table-scroll-track::-webkit-scrollbar {height:10px}
+.floating-table-scroll-track::-webkit-scrollbar-thumb {background:#7890aa;border:2px solid #e2e8f0;border-radius:99px}
+.floating-table-scroll-track::-webkit-scrollbar-track {background:#e2e8f0;border-radius:99px}
+.floating-table-scroll>span {font-size:10px;font-weight:700;color:#475569;white-space:nowrap}
+@media(max-width:560px) {.table-pagination {align-items:flex-start}.table-pagination-actions {width:100%;justify-content:space-between}.floating-table-scroll {bottom:7px;width:calc(100vw - 14px);padding:6px 8px}.floating-table-scroll>span {font-size:9px}}
+
+/* Admin user account status and department filters */
+.status-pill.active{background:#e8f7ef;color:#11643d;border:1px solid #9ed8b7}.status-pill.inactive{background:#fff0ef;color:#a21b13;border:1px solid #f0b2ad}.user-filter-count{display:flex;align-items:end;padding:0 0 10px;color:var(--muted);font-size:13px;font-weight:700}

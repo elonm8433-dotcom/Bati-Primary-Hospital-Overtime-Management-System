@@ -402,10 +402,31 @@ function UsersPage({ data, onReload }) {
   const blank = { username: '', password: '', role: 'DEPARTMENT', departmentId: '', employeeId: '', canAddVisitor: false, status: 'ACTIVE' };
   const [form, setForm] = useState(blank); const [editing, setEditing] = useState('');
   const [message, setMessage] = useState(''); const [busy, setBusy] = useState(false);
+  const [userSearch, setUserSearch] = useState('');
+  const [departmentFilter, setDepartmentFilter] = useState('');
+  const filteredUsers = data.users.filter((u) => {
+    const departmentId = String(u.department?._id || u.department || '');
+    const departmentName = u.department?.name || '';
+    const query = userSearch.trim().toLowerCase();
+    const matchesDepartment = !departmentFilter || departmentId === departmentFilter;
+    const matchesSearch = !query || [u.username, u.role, departmentName, u.employee?.fullName]
+      .filter(Boolean).some((value) => String(value).toLowerCase().includes(query));
+    return matchesDepartment && matchesSearch;
+  });
   const formRef = useRef(null);
+  const resetFormRef = useRef(null);
   const [resetTarget, setResetTarget] = useState(''); const [temporaryPassword, setTemporaryPassword] = useState('');
+  const resetUser = data.users.find((u) => String(u._id) === String(resetTarget));
+  useEffect(() => {
+    if (resetTarget) {
+      requestAnimationFrame(() => {
+        resetFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        resetFormRef.current?.querySelector('input')?.focus({ preventScroll: true });
+      });
+    }
+  }, [resetTarget]);
   const eligibleEmployees = data.employees.filter((e) => e.status === 'ACTIVE' && (!form.departmentId || String(e.department?._id || e.department) === form.departmentId));
-  const startEdit = (u) => { setEditing(u._id); setForm({ username: u.username, password: '', role: u.role, departmentId: u.department?._id || u.department || '', employeeId: u.employee?._id || u.employee || '', canAddVisitor: Boolean(u.canAddVisitor), status: u.status }); setMessage(''); requestAnimationFrame(() => formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); };
+  const startEdit = (u) => { setResetTarget(''); setTemporaryPassword(''); setEditing(u._id); setForm({ username: u.username, password: '', role: u.role, departmentId: u.department?._id || u.department || '', employeeId: u.employee?._id || u.employee || '', canAddVisitor: Boolean(u.canAddVisitor), status: u.status }); setMessage(''); requestAnimationFrame(() => formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); };
   const clear = () => { setEditing(''); setForm(blank); };
   const save = async (event) => {
     event.preventDefault(); setBusy(true); setMessage('');
@@ -417,10 +438,22 @@ function UsersPage({ data, onReload }) {
     } catch (e) { setMessage(e.message); }
     finally { setBusy(false); }
   };
-  const resetPassword = async () => {
+  const startReset = (u) => {
+    setEditing('');
+    setResetTarget(u._id);
+    setTemporaryPassword('');
+    setMessage('');
+  };
+  const resetPassword = async (event) => {
+    event.preventDefault();
     if (!resetTarget || !temporaryPassword) return;
-    try { await api(`/users/${resetTarget}/reset-password`, { method: 'POST', body: { newPassword: temporaryPassword } }); setMessage('Password reset. The user must change it at next login.'); setResetTarget(''); setTemporaryPassword(''); }
-    catch (e) { setMessage(e.message); }
+    setBusy(true); setMessage('');
+    try {
+      await api(`/users/${resetTarget}/reset-password`, { method: 'POST', body: { newPassword: temporaryPassword } });
+      setMessage('Password reset successfully. The user must change it at next login.');
+      setResetTarget(''); setTemporaryPassword('');
+    } catch (e) { setMessage(e.message); }
+    finally { setBusy(false); }
   };
   const toggleStatus = async (u) => {
     if (!(await confirm(`${u.status === 'ACTIVE' ? 'Deactivate' : 'Activate'} user ${u.username}?`, 'Confirm user status change'))) return;
@@ -451,19 +484,32 @@ function UsersPage({ data, onReload }) {
         </>}
         {editing && <Field label="Status"><select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive</option></select></Field>}
       </div><div className="button-row"><Button disabled={busy}>{busy ? 'Saving…' : editing ? 'Save user' : 'Create user'}</Button>{editing && <Button variant="secondary" type="button" onClick={clear}>Cancel</Button>}<Button variant="secondary" type="button" onClick={bulkStatus}>Activate / deactivate all other users</Button></div></form>
-      {message && <Notice type="info">{message}</Notice>}
-      {resetTarget && <div className="form-grid"><Field label="New temporary password"><input type="password" value={temporaryPassword} onChange={(e) => setTemporaryPassword(e.target.value)} /></Field><div className="button-row"><Button type="button" onClick={resetPassword}>Confirm reset</Button><Button type="button" variant="secondary" onClick={() => setResetTarget('')}>Cancel</Button></div></div>}
+      {message && !resetTarget && <Notice type="success">{message}</Notice>}
     </Panel></div>
+    {resetTarget && <div ref={resetFormRef} className="edit-form-anchor"><Panel title={`Reset password${resetUser ? ` · ${resetUser.username}` : ''}`}>
+      <p className="help-text">Enter a new temporary password for this account. The user will be required to change it at their next login. Use letters and numbers only.</p>
+      <form onSubmit={resetPassword}>
+        <div className="form-grid">
+          <Field label="New temporary password"><input autoComplete="new-password" autoFocus required type="password" value={temporaryPassword} onChange={(e) => setTemporaryPassword(e.target.value)} pattern="[A-Za-z0-9]+" title="Use letters and numbers only." /></Field>
+        </div>
+        <div className="button-row"><Button disabled={busy || !temporaryPassword}>{busy ? 'Resetting…' : 'Confirm password reset'}</Button><Button type="button" variant="secondary" disabled={busy} onClick={() => { setResetTarget(''); setTemporaryPassword(''); }}>Cancel</Button></div>
+      </form>
+    </Panel></div>}
     <Panel title="User accounts">
       <p className="help-text">Passwords are securely hashed and cannot be displayed. Use Reset password to issue a temporary password.</p>
+      <div className="form-grid three-columns user-account-filters">
+        <Field label="Search users or departments"><input value={userSearch} onChange={(e) => setUserSearch(e.target.value)} placeholder="Username, role, department or employee" /></Field>
+        <Field label="Filter by department"><select value={departmentFilter} onChange={(e) => setDepartmentFilter(e.target.value)}><option value="">All departments</option>{data.departments.map((d) => <option key={d._id} value={String(d._id)}>{d.name}</option>)}</select></Field>
+        <div className="user-filter-count">{filteredUsers.length} of {data.users.length} user account(s)</div>
+      </div>
       <DataTable columns={[
         { key: 'username', label: 'Username' }, { key: 'role', label: 'Role' },
         { key: 'department', label: 'Department', render: (r) => r.department?.name || '—' },
         { key: 'employee', label: 'Linked employee', render: (r) => r.employee?.fullName || '—' },
         { key: 'canAddVisitor', label: 'Add Visitor', render: (r) => r.canAddVisitor ? 'YES' : 'NO' },
         { key: 'status', label: 'Status', render: (r) => <StatusPill status={r.status} /> },
-        { key: 'actions', label: 'Actions', render: (r) => <div className="actions-cell"><Button className="tiny" onClick={() => startEdit(r)}>Edit</Button><Button className="tiny" variant="secondary" onClick={() => setResetTarget(r._id)}>Reset password</Button><Button className="tiny" variant="secondary" onClick={() => toggleStatus(r)} disabled={r.isPrimaryAdmin || r.isCurrentUser}>{r.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}</Button><Button className="tiny" variant="danger" onClick={() => deleteUser(r)} disabled={r.isPrimaryAdmin || r.isCurrentUser}>Delete</Button></div> }
-      ]} rows={data.users} />
+        { key: 'actions', label: 'Actions', render: (r) => <div className="actions-cell"><Button className="tiny" onClick={() => startEdit(r)}>Edit</Button><Button className="tiny" variant="secondary" onClick={() => startReset(r)}>Reset password</Button><Button className="tiny" variant={r.status === 'ACTIVE' ? 'danger' : 'success'} onClick={() => toggleStatus(r)} disabled={r.isPrimaryAdmin || r.isCurrentUser}>{r.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}</Button><Button className="tiny" variant="danger" onClick={() => deleteUser(r)} disabled={r.isPrimaryAdmin || r.isCurrentUser}>Delete</Button></div> }
+       ]} rows={filteredUsers} pageSize={10} floatingHorizontalScroll />
     </Panel>
   </>;
 }

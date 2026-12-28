@@ -387,8 +387,9 @@ export async function createDepartmentApprovedPdf(year, month, departmentId) {
     size: 'A4',
     layout: 'landscape',
     margin: 18,
-    bufferPages: true,
-    autoFirstPage: true
+    // Pages are added explicitly by startPage(). This prevents PDFKit's
+    // implicit first page from ever becoming an unwanted blank/extra page.
+    autoFirstPage: false
   });
   const fonts = findPdfFonts();
   if (!fonts.ethiopic || !fonts.latin) {
@@ -398,9 +399,8 @@ export async function createDepartmentApprovedPdf(year, month, departmentId) {
   doc.on('data', (chunk) => chunks.push(chunk));
 
   const margin = 18;
-  const pageWidth = doc.page.width - margin * 2;
-  const pageBottom = doc.page.height - margin - 18;
-  // These relative widths match the 17 columns in the administrator's Excel print sheet.
+  const pageWidth = 841.89 - margin * 2; // A4 landscape width in PDF points.
+  const pageBottom = 595.28 - margin; // Use the full printable height; no footer/page number is reserved.
   const excelColumnWidths = [5, 22, 11, 8, 8, 8, 9, 9, 9, 9, 9, 10, 10, 10, 11, 12, 12];
   const widthTotal = excelColumnWidths.reduce((sum, width) => sum + width, 0);
   const columnWidths = excelColumnWidths.map((width) => pageWidth * width / widthTotal);
@@ -416,20 +416,22 @@ export async function createDepartmentApprovedPdf(year, month, departmentId) {
     doc.rect(x, top, width, height).stroke();
     doc.restore();
     drawMixedScriptText(doc, fonts, pdfPrintValue(value, column), x, top, width, height, {
-      size: options.size || 6.4,
-      minSize: options.minSize || 4.5,
+      // Use a slightly larger, consistent report font. Font size is never
+      // reduced based on the number of employees or the number of pages.
+      size: options.size ?? 7,
+      minSize: options.minSize ?? 6,
       color: options.color || '#17212F',
       bold: Boolean(options.bold),
       align: options.align || (column === 1 ? 'left' : 'right'),
-      padding: column === 1 ? 5 : 4
+      padding: column === 1 ? 5 : 2
     });
   };
 
   const drawTableHeader = (top) => {
-    const headerHeight = 36;
+    const headerHeight = 40;
     PRINT_HEADERS.forEach((header, column) => {
       drawCell(header.replace(/\s+/g, '\n'), column, top, headerHeight, {
-        size: 6.1, minSize: 5, bold: true, align: 'center',
+        size: 6.6, minSize: 5.9, bold: true, align: 'center',
         fill: '#DBEAFE', color: '#17365D', border: '#8298B2', lineWidth: 0.45
       });
     });
@@ -438,70 +440,75 @@ export async function createDepartmentApprovedPdf(year, month, departmentId) {
 
   let pageCount = 0;
   const startPage = (section, firstPage = false) => {
-    if (pageCount > 0) doc.addPage();
+    // Always add exactly the page that will carry content. No implicit empty page.
+    doc.addPage({ size: 'A4', layout: 'landscape', margin });
     pageCount += 1;
     let y = margin;
     if (firstPage) {
-      drawMixedScriptText(doc, fonts, AMHARIC_TITLE(year), margin, y, pageWidth, 25, {
-        size: 13, minSize: 10, bold: true, color: '#17365D', align: 'center'
+      drawMixedScriptText(doc, fonts, AMHARIC_TITLE(year), margin, y, pageWidth, 27, {
+        size: 13.5, minSize: 11, bold: true, color: '#17365D', align: 'center'
       });
-      y += 25;
-      drawMixedScriptText(doc, fonts, `Ethiopian ${year}/${month} — ${ETHIOPIAN_MONTHS[Number(month) - 1]}`, margin, y, pageWidth, 16, {
-        size: 8, minSize: 7, color: '#334155', align: 'center'
+      y += 27;
+      drawMixedScriptText(doc, fonts, `Ethiopian ${year}/${month} — ${ETHIOPIAN_MONTHS[Number(month) - 1]}`, margin, y, pageWidth, 18, {
+        size: 8.5, minSize: 7.5, color: '#334155', align: 'center'
       });
-      y += 20;
+      y += 21;
     } else {
-      drawMixedScriptText(doc, fonts, AMHARIC_TITLE(year), margin, y, pageWidth, 16, {
-        size: 9, minSize: 8, bold: true, color: '#17365D', align: 'center'
+      drawMixedScriptText(doc, fonts, AMHARIC_TITLE(year), margin, y, pageWidth, 17, {
+        size: 9.5, minSize: 8.5, bold: true, color: '#17365D', align: 'center'
       });
-      y += 17;
+      y += 19;
     }
-    doc.save().fillColor('#17365D').rect(margin, y, pageWidth, 21).fill().restore();
+    doc.save().fillColor('#17365D').rect(margin, y, pageWidth, 22).fill().restore();
     drawMixedScriptText(doc, fonts,
       `${AMHARIC_TITLE(year)} — ${section.department.name} — ${ETHIOPIAN_MONTHS[Number(month) - 1]}`,
-      margin + 2, y, pageWidth - 4, 21,
-      { size: 9, minSize: 6.5, bold: true, color: '#FFFFFF', align: 'center' }
+      margin + 2, y, pageWidth - 4, 22,
+      { size: 9.5, minSize: 7.5, bold: true, color: '#FFFFFF', align: 'center' }
     );
-    y += 21;
-    y = drawTableHeader(y);
-    return y;
+    y += 22;
+    return drawTableHeader(y);
   };
 
-  for (const section of sections) {
-    let y = startPage(section, true);
-    const rowHeight = 21;
-    const reserveForTotalAndSignatures = 21 + 8 + 58 + 8;
+  const rowHeight = 22;
+  const totalRowHeight = 23;
+  const signatureHeight = 58;
+  const gapBeforeSignatures = 8;
+  const spaceForClosing = totalRowHeight + gapBeforeSignatures + signatureHeight;
 
-    section.employees.forEach((employee, index) => {
-      if (y + rowHeight + reserveForTotalAndSignatures > pageBottom) {
+  for (const section of sections) {
+    let y = startPage(section, pageCount === 0);
+
+    for (let index = 0; index < section.employees.length; index += 1) {
+      // Keep the department total and signature panel with the final employee
+      // whenever they fit. If they do not fit, continue naturally on a new page.
+      if (y + rowHeight + spaceForClosing > pageBottom) {
         y = startPage(section, false);
       }
-      const row = employeePrintRow(employee, index);
+      const row = employeePrintRow(section.employees[index], index);
       row.forEach((value, column) => {
         drawCell(value, column, y, rowHeight, {
-          size: 6.4,
-          minSize: 4.5,
+          size: 7, minSize: 6,
           align: column === 1 ? 'left' : (column === 0 || column >= 15 ? 'center' : 'right'),
           fill: index % 2 === 0 ? '#FFFFFF' : '#F8FAFC'
         });
       });
       y += rowHeight;
-    });
+    }
 
-    const signatureHeight = 58;
-    if (y + 21 + 8 + signatureHeight + 8 > pageBottom) {
+    if (y + spaceForClosing > pageBottom) {
       y = startPage(section, false);
     }
+
     const totals = departmentTotals(section.employees);
     const totalRow = ['', 'DEPARTMENT TOTAL', '', ...totals.slice(0, 7), totals[7], totals[8], '', totals[9], totals[10], '', ''];
     totalRow.forEach((value, column) => {
-      drawCell(value, column, y, 22, {
-        size: 6.4, minSize: 4.5, bold: true,
+      drawCell(value, column, y, totalRowHeight, {
+        size: 7, minSize: 6, bold: true,
         align: column === 1 ? 'left' : (column === 0 || column >= 15 ? 'center' : 'right'),
         fill: '#E2E8F0', border: '#8298B2', lineWidth: 0.45
       });
     });
-    y += 29;
+    y += totalRowHeight + gapBeforeSignatures;
 
     const signatureBlocks = [
       [0, 4, 'ያረጋገጠው ኬዝ ቲም'],
@@ -517,32 +524,30 @@ export async function createDepartmentApprovedPdf(year, month, departmentId) {
       doc.lineWidth(0.45).strokeColor('#94A3B8').rect(x, y, width, signatureHeight).stroke();
       doc.restore();
       drawMixedScriptText(doc, fonts, label, x + 2, y + 2, width - 4, 16, {
-        size: 6.4, minSize: 5, bold: true, color: '#26384C', align: 'center'
+        size: 6.8, minSize: 5.8, bold: true, color: '#26384C', align: 'center'
       });
       drawMixedScriptText(doc, fonts, 'ስም ____________________', x + 5, y + 20, width - 10, 16, {
-        size: 5.8, minSize: 4.7, color: '#26384C', align: 'left'
+        size: 6.1, minSize: 5.2, color: '#26384C', align: 'left'
       });
       drawMixedScriptText(doc, fonts, 'ፊርማ __________________', x + 5, y + 39, width - 10, 16, {
-        size: 5.8, minSize: 4.7, color: '#26384C', align: 'left'
+        size: 6.1, minSize: 5.2, color: '#26384C', align: 'left'
       });
     }
   }
 
-  if (!sections.length) {
-    drawMixedScriptText(doc, fonts, 'No approved monthly report rows for the selected month.', margin, 80, pageWidth, 24, {
+  if (pageCount === 0) {
+    // Still produce one well-formed page when there are no approved rows.
+    doc.addPage({ size: 'A4', layout: 'landscape', margin });
+    pageCount = 1;
+    drawMixedScriptText(doc, fonts, AMHARIC_TITLE(year), margin, 30, pageWidth, 27, {
+      size: 13.5, minSize: 11, bold: true, color: '#17365D', align: 'center'
+    });
+    drawMixedScriptText(doc, fonts, 'No approved monthly report rows for the selected month.', margin, 90, pageWidth, 24, {
       size: 10, minSize: 8, color: '#334155', align: 'left'
     });
   }
 
-  // Add real PDF page numbers after all pages have been laid out.
-  const pageRange = doc.bufferedPageRange();
-  for (let page = pageRange.start; page < pageRange.start + pageRange.count; page += 1) {
-    doc.switchToPage(page);
-    doc.font(fonts.latin).fontSize(6).fillColor('#64748B');
-    doc.text(`Page ${page + 1} of ${pageRange.count}`, margin, doc.page.height - 13, {
-      width: pageWidth, align: 'right', lineBreak: false
-    });
-  }
+  // Page numbers are intentionally omitted so they cannot create an extra page.
 
   const finished = new Promise((resolve, reject) => {
     doc.once('end', resolve);
@@ -552,4 +557,3 @@ export async function createDepartmentApprovedPdf(year, month, departmentId) {
   await finished;
   return Buffer.concat(chunks);
 }
-
