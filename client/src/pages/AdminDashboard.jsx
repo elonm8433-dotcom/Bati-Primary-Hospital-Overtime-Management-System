@@ -9,6 +9,7 @@ import { ETHIOPIAN_MONTHS } from '../../../shared/constants/overtime.js';
 import { SignCheckPage } from './SignCheckPage.jsx';
 import { queryString, downloadFile } from '../services/api.js';
 import { buildExcelImportMessage } from '../utils/excelImportMessage.js';
+import AnalyticsPanel from '../components/AnalyticsPanel.jsx';
 
 const today = () => gregorianToEthiopian(new Date(Date.UTC(new Date().getFullYear(), new Date().getMonth(), new Date().getDate())));
 const money = (value) => Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
@@ -25,6 +26,7 @@ export default function AdminDashboard({ user, onLogout, onChangePassword, onRef
     setDashboard(result.data);
   };
   useEffect(() => { reload().catch((e) => setError(e.message)); }, []);
+  useEffect(() => { const handler = (event) => { const destination = event.detail?.destination; if (['departments','employees','users','holidays','approval','reports','entry','signcheck','settings','datasheet','overview'].includes(destination)) setTab(destination); }; window.addEventListener('bati:navigate', handler); return () => window.removeEventListener('bati:navigate', handler); }, []);
   const canAccessSettings = Boolean(user.isPrimaryAdmin || dashboard?.canAccessSystemSettings);
   const tabs = [
     ['overview', 'Overview', '⌂'], ['departments', 'Departments', '▦'], ['employees', 'Employees', '♙'], ['users', 'Users', '♧'],
@@ -50,7 +52,7 @@ export default function AdminDashboard({ user, onLogout, onChangePassword, onRef
       </div>
     </aside>
     <main className="admin-main">
-      <div className="admin-main-top"><div><span className="admin-eyebrow">ADMINISTRATOR WORKSPACE</span><h2>{tabs.find(([key]) => key === tab)?.[1] || 'Overview'}</h2></div><span className="admin-user-chip">{user.username} · ADMIN</span></div>
+      <div className="admin-main-top"><div><nav className="breadcrumb" aria-label="Breadcrumb">Home <span>›</span> Administrator <span>›</span> {tabs.find(([key]) => key === tab)?.[1] || 'Overview'}</nav><span className="admin-eyebrow">ADMINISTRATOR WORKSPACE</span><h2>{tabs.find(([key]) => key === tab)?.[1] || 'Overview'}</h2></div><span className="admin-user-chip">{user.username} · ADMIN</span></div>
       {error && <Notice type="error">{error}</Notice>}
       {dashboard && <>
       {tab === 'overview' && <Overview data={dashboard} onRefresh={reload} />}
@@ -92,6 +94,7 @@ function Overview({ data, onRefresh }) {
       {periodError && <Notice type="error">{periodError}</Notice>}
       <div className="stats-grid">{cards.map(([label, value]) => <StatCard key={label} label={label} value={value} />)}</div>
     </Panel>
+    <AnalyticsPanel role="ADMIN" />
     <Panel title="Items requiring attention">
       <div className="stats-grid"><StatCard label="Pending submissions" value={periodData?.pending ?? 0} /><StatCard label="Inactive departments" value={s.inactiveDepartments} /><StatCard label="Inactive employees" value={s.inactiveEmployees} /><StatCard label="Inactive users" value={s.inactiveUsers} /></div>
     </Panel>
@@ -598,16 +601,20 @@ function ReportsPage({ data, mode = 'reports' }) {
   const [filters, setFilters] = useState({ year: et.year, month: et.month, departmentId: '', status: '', search: '', employeeId: '', sort: 'department' });
   const [records, setRecords] = useState([]); const [summary, setSummary] = useState([]);
   const [message, setMessage] = useState(''); const [loading, setLoading] = useState(false); const [hasLoaded, setHasLoaded] = useState(false);
-  const [history, setHistory] = useState(null); const [rejecting, setRejecting] = useState(null); const [reason, setReason] = useState('');
-  const load = async () => {
-    setLoading(true); setMessage(''); setHasLoaded(false);
+  const [history, setHistory] = useState(null); const [approving, setApproving] = useState(null); const [rejecting, setRejecting] = useState(null); const [reason, setReason] = useState('');
+  const load = async (showLoading = true) => {
+    if (showLoading) {
+      setLoading(true);
+      setMessage('');
+      setHasLoaded(false);
+    }
     try {
       const result = await api(`/reports/admin?${queryString(filters)}`); setRecords(result.records || []); setSummary(result.summary || []); setHasLoaded(true);
     } catch (e) { setMessage(e.message); }
-    finally { setLoading(false); }
+    finally { if (showLoading) setLoading(false); }
   };
   const decide = async (record, decision, rejectionReason = '') => {
-    try { await api(`/overtime/${record.id}/review`, { method: 'PATCH', body: { decision, reason: rejectionReason } }); setMessage(`Record ${decision.toLowerCase()}.`); setRejecting(null); setReason(''); await load(); }
+    try { await api(`/overtime/${record.id}/review`, { method: 'PATCH', body: { decision, reason: rejectionReason } }); setMessage(`Record ${decision.toLowerCase()}.`); setRejecting(null); setReason(''); await load(false); }
     catch (e) { setMessage(e.message); }
   };
   const showHistory = async (record) => {
@@ -623,7 +630,7 @@ function ReportsPage({ data, mode = 'reports' }) {
   const exportAll = () => downloadFile(`/reports/all-employee-payment.xlsx?${queryString({ year: filters.year, month: filters.month })}`, `Bati_All_Employee_Payment_${filters.year}_${filters.month}.xlsx`).catch((e) => setMessage(e.message));
   const returnPending = async (record) => {
     if (!(await confirm(`Return this ${record.status.toLowerCase()} record to pending?`, 'Return record to pending'))) return;
-    try { await api(`/overtime/${record.id}/return-to-pending`, { method: 'POST' }); await load(); }
+    try { await api(`/overtime/${record.id}/return-to-pending`, { method: 'POST' }); await load(false); }
     catch (e) { setMessage(e.message); }
   };
   const columns = [
@@ -640,14 +647,15 @@ function ReportsPage({ data, mode = 'reports' }) {
     { key: 'holidayDayOnCall', label: 'Holiday day on-call', render: (r) => money(r.HolidayDayOnCall) },
     { key: 'holidayNightOnCall', label: 'Holiday night on-call', render: (r) => money(r.HolidayNightOnCall) },
     { key: 'actualHours', label: 'Actual hours', render: (r) => money(r.actualHours) },
-    { key: 'weightedHours', label: 'Weighted hours', render: (r) => money(r.weightedHours + r.onCallWeightedHours) },
+    { key: 'weightedHours', label: 'Duty weighted hours', render: (r) => money(r.weightedHours) },
+    { key: 'onCallWeightedHours', label: 'Weighted on-call hours', render: (r) => money(r.onCallWeightedHours) },
     { key: 'hourlyRate', label: 'Hourly rate', render: (r) => money(r.hourlyRate) },
     { key: 'totalPayment', label: 'Payment (ETB)', render: (r) => money(r.totalPayment) },
     { key: 'submissionCount', label: 'Submissions', render: (r) => `${r.submissionCount}/3` },
     { key: 'status', label: 'Status', render: (r) => <StatusPill status={r.status} /> },
     { key: 'source', label: 'Entry source', render: (r) => r.isVisitor ? `Visitor via ${r.departmentName}` : 'Department entry' },
     { key: 'actions', label: 'Actions', render: (r) => <div className="actions-cell">
-      {r.status === 'SUBMITTED' && <><Button className="tiny" variant="success" onClick={() => decide(r, 'APPROVED')}>Approve</Button><Button className="tiny" variant="danger" onClick={() => { setRejecting(r); setReason(''); }}>Reject</Button></>}
+      {r.status === 'SUBMITTED' && <><Button className="tiny" variant="success" onClick={() => setApproving(r)}>Approve</Button><Button className="tiny" variant="danger" onClick={() => { setRejecting(r); setReason(''); }}>Reject</Button></>}
       {(r.status === 'APPROVED' || r.status === 'REJECTED') && data.isPrimaryAdmin && <Button className="tiny" variant="warning" onClick={() => returnPending(r)}>Return to pending</Button>}
       <Button className="tiny" variant="secondary" onClick={() => showHistory(r)}>History</Button>
     </div> }
@@ -687,6 +695,10 @@ function ReportsPage({ data, mode = 'reports' }) {
     {mode === 'reports' && <Panel title={`Monthly overtime report (${records.length})`}>
       <DataTable columns={columns.filter((column) => column.key !== 'actions')} rows={records} />
     </Panel>}
+    {approving && <Modal title={`Approve ${approving.employeeName}`} onClose={() => setApproving(null)} footer={<><Button variant="secondary" onClick={() => setApproving(null)}>Cancel</Button><Button variant="success" onClick={() => { setApproving(null); decide(approving, 'APPROVED'); }}>Confirm approval</Button></>}>
+      <p>Confirm approval of this overtime submission. The approved record will be included in the authorized payment reports.</p>
+      <div className="record-details"><div><small>Employee</small><b>{approving.employeeName}</b></div><div><small>Department</small><b>{approving.departmentName || '—'}</b></div><div><small>Reporting period</small><b>{approving.ethiopianYear}/{approving.ethiopianMonth}</b></div></div>
+    </Modal>}
     {rejecting && <Modal title={`Reject ${rejecting.employeeName}`} onClose={() => setRejecting(null)} footer={<><Button variant="secondary" onClick={() => setRejecting(null)}>Cancel</Button><Button variant="danger" onClick={() => decide(rejecting, 'REJECTED', reason)} disabled={!reason.trim()}>Confirm rejection</Button></>}>
       <Field label="Rejection reason"><textarea rows="4" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Explain what must be corrected" /></Field>
     </Modal>}
@@ -763,7 +775,8 @@ function AdminEntryPage() {
     <Panel title="Selected employee department report">
       <DataTable columns={[
         { key: 'employeeName', label: 'Employee' }, { key: 'actualHours', label: 'Actual hours', render: (r) => money(r.actualHours) },
-        { key: 'weightedHours', label: 'Weighted hours', render: (r) => money(r.weightedHours + r.onCallWeightedHours) },
+        { key: 'weightedHours', label: 'Duty weighted hours', render: (r) => money(r.weightedHours) },
+    { key: 'onCallWeightedHours', label: 'Weighted on-call hours', render: (r) => money(r.onCallWeightedHours) },
         { key: 'totalPayment', label: 'Payment', render: (r) => money(r.totalPayment) }, { key: 'status', label: 'Status', render: (r) => <StatusPill status={r.status} /> }
       ]} rows={records} />
     </Panel>

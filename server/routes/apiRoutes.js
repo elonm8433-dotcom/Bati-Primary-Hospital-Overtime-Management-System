@@ -6,6 +6,7 @@ import * as overtime from '../controllers/overtimeController.js';
 import * as reports from '../controllers/reportsController.js';
 import * as signCheck from '../controllers/signCheckController.js';
 import * as reviewer from '../controllers/reviewerController.js';
+import * as discovery from '../controllers/discoveryController.js';
 import { getSetting } from '../config/defaultSettings.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { listOvertimeRecords } from '../services/overtimeService.js';
@@ -23,6 +24,10 @@ const requireSystemSettingsAccess = async (req, res, next) => {
 };
 
 router.use(authenticate, requirePasswordChanged);
+
+// Role-scoped analytics and global search. Controllers enforce record-level scope.
+router.get('/analytics', allowRoles('ADMIN', 'REVIEWER', 'DEPARTMENT'), discovery.analytics);
+router.get('/search', allowRoles('ADMIN', 'REVIEWER', 'DEPARTMENT'), discovery.globalSearch);
 
 // Administrative dashboard and account/organization management.
 router.get('/admin/dashboard', allowRoles('ADMIN'), admin.getDashboard);

@@ -4,6 +4,7 @@ import { Button, Loading, Panel, StatCard, Notice } from '../components/UI.jsx';
 import { SignCheckPage } from './SignCheckPage.jsx';
 import { PeriodFields } from '../components/PeriodFields.jsx';
 import { gregorianToEthiopian } from '../../../shared/calculations/ethiopianCalendar.js';
+import AnalyticsPanel from '../components/AnalyticsPanel.jsx';
 
 const today = () => gregorianToEthiopian(new Date(Date.UTC(new Date().getFullYear(), new Date().getMonth(), new Date().getDate())));
 const money = (value) => Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
@@ -24,6 +25,7 @@ export default function ReviewerDashboard({ user, onChangePassword }) {
     finally { setLoading(false); }
   };
   useEffect(() => { reload(); }, []);
+  useEffect(() => { const handler = (event) => { const destination = event.detail?.destination; if (['payments','signcheck','overview'].includes(destination)) setTab(destination); }; window.addEventListener('bati:navigate', handler); return () => window.removeEventListener('bati:navigate', handler); }, []);
 
   const downloadPayments = async () => {
     try {
@@ -33,6 +35,7 @@ export default function ReviewerDashboard({ user, onChangePassword }) {
 
   return <div className="page-shell">
     <div className="dashboard-greeting"><div><h2 className="section-heading">Reviewer workspace</h2><div className="subheading">Read-only overview, paper-signature verification and payment report.</div></div></div>
+    <nav className="breadcrumb" aria-label="Breadcrumb">Home <span>›</span> Reviewer workspace <span>›</span> {tab === 'payments' ? 'All Employee Payment' : tab === 'signcheck' ? 'Sign Check' : 'Overview'}</nav>
     <div className="tabs">
       <button className={tab === 'overview' ? 'active' : ''} onClick={() => setTab('overview')}>Overview</button>
       <button className={tab === 'signcheck' ? 'active' : ''} onClick={() => setTab('signcheck')}>Sign Check</button>
@@ -53,6 +56,7 @@ export default function ReviewerDashboard({ user, onChangePassword }) {
       </div>}
       <p className="help-text">Reviewer permissions are limited to overview, Sign Check and permitted payment download. Department/user management, overtime entry and approval actions are not available.</p>
     </Panel>}
+    {tab === 'overview' && !loading && <AnalyticsPanel role="REVIEWER" />}
     {tab === 'signcheck' && <SignCheckPage departments={departments} isAdmin={false} />}
     {tab === 'payments' && <Panel title="Download all employee payment summary">
       <p className="help-text">Select the Ethiopian year and month. The report is organized by employees' home department.</p>

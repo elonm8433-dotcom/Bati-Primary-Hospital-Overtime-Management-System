@@ -11,4 +11,5 @@ const holidaySchema = new mongoose.Schema({
 }, { timestamps: true });
 
 holidaySchema.index({ ethiopianYear: 1, ethiopianMonth: 1, ethiopianDay: 1 }, { unique: true });
+holidaySchema.index({ name: 1 });
 export default mongoose.model('Holiday', holidaySchema);

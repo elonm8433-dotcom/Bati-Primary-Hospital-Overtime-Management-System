@@ -41,6 +41,8 @@ overtimeRecordSchema.index(
 );
 overtimeRecordSchema.index({ ethiopianYear: 1, ethiopianMonth: 1, status: 1, department: 1 });
 overtimeRecordSchema.index({ homeDepartment: 1, ethiopianYear: 1, ethiopianMonth: 1, status: 1 });
+overtimeRecordSchema.index({ employeeNameSnapshot: 1, updatedAt: -1 });
+overtimeRecordSchema.index({ createdByUsername: 1, updatedAt: -1 });
 
 overtimeRecordSchema.methods.inputValue = function inputValue(key) {
   return Number(this.inputs?.get?.(key) ?? this.inputs?.[key] ?? 0);

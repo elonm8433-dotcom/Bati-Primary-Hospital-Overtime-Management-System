@@ -84,14 +84,24 @@ export const downloadApprovedPdf = asyncHandler(async (req, res) => {
   const departmentId = req.user.department;
   const relevantRecords = await OvertimeRecord.find({
     ethiopianYear: year, ethiopianMonth: month,
-    $or: [
-      { department: departmentId, isVisitor: false },
-      { homeDepartment: departmentId, isVisitor: true }
-    ],
-    actualHours: { $gt: 0 }
+    $and: [
+      { $or: [
+        { department: departmentId, isVisitor: false },
+        { homeDepartment: departmentId, isVisitor: true }
+      ] },
+      { $or: [
+        { actualHours: { $gt: 0 } },
+        { onCallWeightedHours: { $gt: 0 } },
+        { 'inputs.NormalNightOnCall': { $gt: 0 } },
+        { 'inputs.WeekendDayOnCall': { $gt: 0 } },
+        { 'inputs.WeekendNightOnCall': { $gt: 0 } },
+        { 'inputs.HolidayDayOnCall': { $gt: 0 } },
+        { 'inputs.HolidayNightOnCall': { $gt: 0 } }
+      ] }
+    ]
   }).lean();
   if (!relevantRecords.length) throw new AppError('There are no overtime records to download for this month.');
-  if (relevantRecords.some((record) => record.status !== 'APPROVED')) throw new AppError('PDF download is available only after every employee record for this department and month is approved.');
+  if (relevantRecords.some((record) => record.status !== 'APPROVED')) throw new AppError('PDF download is available only after every employee with overtime data for this department and month is approved.');
   const buffer = await createDepartmentApprovedPdf(year, month, departmentId);
   await audit(req.user, 'DOWNLOAD_APPROVED_PDF', 'PrintReport', `${year}-${month}`, { departmentId, records: relevantRecords.length });
   res.setHeader('Content-Type', 'application/pdf');

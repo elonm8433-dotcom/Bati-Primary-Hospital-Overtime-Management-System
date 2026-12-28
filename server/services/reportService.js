@@ -56,11 +56,20 @@ function asInput(record, key) {
 
 export async function getDepartmentApprovedEmployeeRows(departmentId, year, month) {
   const records = await OvertimeRecord.find({
-    ethiopianYear: Number(year), ethiopianMonth: Number(month), status: 'APPROVED', actualHours: { $gt: 0 },
+    ethiopianYear: Number(year), ethiopianMonth: Number(month), status: 'APPROVED',
     $or: [
+      { actualHours: { $gt: 0 } },
+      { onCallWeightedHours: { $gt: 0 } },
+      { 'inputs.NormalNightOnCall': { $gt: 0 } },
+      { 'inputs.WeekendDayOnCall': { $gt: 0 } },
+      { 'inputs.WeekendNightOnCall': { $gt: 0 } },
+      { 'inputs.HolidayDayOnCall': { $gt: 0 } },
+      { 'inputs.HolidayNightOnCall': { $gt: 0 } }
+    ],
+    $and: [{ $or: [
       { department: departmentId, isVisitor: false },
       { homeDepartment: departmentId, isVisitor: true }
-    ]
+    ] }]
   }).populate('employee', 'fullName').lean();
   const byEmployee = new Map();
   for (const record of records) {

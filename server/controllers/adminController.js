@@ -370,9 +370,21 @@ export const addHoliday = asyncHandler(async (req, res) => {
   if (!isValidEthiopianDate(year, month, day)) throw new AppError('Invalid Ethiopian date.');
   const name = String(req.body.name || '').trim();
   if (!name) throw new AppError('Holiday name is required.');
-  const holiday = await Holiday.create({ ethiopianYear: year, ethiopianMonth: month, ethiopianDay: day, name, type: String(req.body.type || 'PUBLIC'), createdBy: req.user._id });
-  await audit(req.user, 'CREATE', 'Holiday', holiday._id, { year, month, day, name });
-  res.status(201).json({ success: true, holiday });
+  const dateFilter = { ethiopianYear: year, ethiopianMonth: month, ethiopianDay: day };
+  const existing = await Holiday.findOne(dateFilter);
+  if (existing?.status === 'ACTIVE') {
+    throw new AppError('A holiday is already registered on this Ethiopian date.', 409);
+  }
+  // Reuse the inactive record because the legacy compound unique index also
+  // covers inactive rows. This preserves its history and avoids index changes.
+  const holiday = existing || new Holiday({ ...dateFilter, createdBy: req.user._id });
+  holiday.name = name;
+  holiday.type = String(req.body.type || 'PUBLIC');
+  holiday.status = 'ACTIVE';
+  holiday.createdBy = req.user._id;
+  await holiday.save();
+  await audit(req.user, existing ? 'REACTIVATE' : 'CREATE', 'Holiday', holiday._id, { year, month, day, name });
+  res.status(existing ? 200 : 201).json({ success: true, holiday });
 });
 
 export const updateHoliday = asyncHandler(async (req, res) => {

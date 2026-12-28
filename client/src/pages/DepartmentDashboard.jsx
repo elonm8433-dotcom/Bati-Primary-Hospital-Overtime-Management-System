@@ -6,6 +6,7 @@ import { OvertimeFields, emptyInputs } from '../components/OvertimeFields.jsx';
 import { gregorianToEthiopian, ethiopianMonthName } from '../../../shared/calculations/ethiopianCalendar.js';
 import { buildExcelImportMessage } from '../utils/excelImportMessage.js';
 import CalendarEntry from '../components/CalendarEntry.jsx';
+import AnalyticsPanel from '../components/AnalyticsPanel.jsx';
 
 const today = () => gregorianToEthiopian(new Date(Date.UTC(new Date().getFullYear(), new Date().getMonth(), new Date().getDate())));
 const money = (value) => Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
@@ -60,6 +61,7 @@ export default function DepartmentDashboard({ user, onChangePassword }) {
   }, [period.year, period.month]);
 
   useEffect(() => { loadContext(); }, [loadContext]);
+  useEffect(() => { const handler = (event) => { if (event.detail?.destination === 'report') setTab('report'); }; window.addEventListener('bati:navigate', handler); return () => window.removeEventListener('bati:navigate', handler); }, []);
   useEffect(() => { if (message && tab === 'entry' && !calendarMode) entryNoticeRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, [message, tab, calendarMode]);
   useEffect(() => {
     if (!context || !employeeId || calendarMode || visitorMode) return;
@@ -86,16 +88,16 @@ export default function DepartmentDashboard({ user, onChangePassword }) {
       if (visitorMode) body.visitingDepartmentId = visitingDepartmentId;
       const result = await api('/overtime/preview', { method: 'POST', body });
       setPreview(result.data);
-      if (result.data.limit?.exceeds) { setMessage('The projected department overtime exceeds the monthly limit.'); setMessageType('error'); }
-      else { setMessage('Calculation and monthly-limit validation completed. Review the figures before submitting.'); setMessageType('success'); }
+      if (result.data.limit?.exceeds) {
+        setMessage('The projected department overtime exceeds the monthly limit.');
+        setMessageType('error');
+      } else {
+        setMessage('Validation completed. Confirm the details to submit, or cancel to return to editing.');
+        setMessageType('success');
+        setSubmitConfirmOpen(true);
+      }
     } catch (error) { setMessage(error.message); setMessageType('error'); }
     finally { setBusy(false); }
-  };
-
-  const submitEntry = async () => {
-    if (!preview || !selectedEmployeeId) { setMessage('Preview and validate the overtime before submitting.'); setMessageType('warning'); return; }
-    if (preview.limit?.exceeds) { setMessage('Submission blocked because the monthly limit is exceeded.'); setMessageType('error'); return; }
-    setSubmitConfirmOpen(true);
   };
 
   const finalizeSubmission = async () => {
@@ -139,7 +141,12 @@ export default function DepartmentDashboard({ user, onChangePassword }) {
 
   const relevantRecords = context?.records || [];
   const pdfApplicableRecords = relevantRecords.filter((record) => !record.isVisitor || String(record.homeDepartmentId) === String(context?.department?.id));
-  const nonzeroRecords = pdfApplicableRecords.filter((record) => Number(record.actualHours || 0) > 0);
+  const nonzeroRecords = pdfApplicableRecords.filter((record) =>
+    Number(record.actualHours || 0) > 0
+    || Number(record.onCallWeightedHours || 0) > 0
+    || ['NormalNightOnCall', 'WeekendDayOnCall', 'WeekendNightOnCall', 'HolidayDayOnCall', 'HolidayNightOnCall']
+      .some((key) => Number(record.inputs?.[key] || record[key] || 0) > 0)
+  );
   const pdfReady = nonzeroRecords.length > 0 && nonzeroRecords.every((record) => record.status === 'APPROVED');
   const pendingCount = relevantRecords.filter((record) => record.status === 'SUBMITTED').length;
   const rejectedCount = relevantRecords.filter((record) => record.status === 'REJECTED').length;
@@ -152,6 +159,7 @@ export default function DepartmentDashboard({ user, onChangePassword }) {
     <div className="dashboard-greeting"><div><h2 className="section-heading amharic">የክፍል ትርፍ ሰዓት መቆጣጠሪያ</h2><div className="subheading">{context?.department?.name || user.departmentName || 'Department'} · {period.year} / {ethiopianMonthName(period.month)}</div></div>
 </div>
     {message && tab !== 'entry' && <Notice type={messageType} onClose={() => setMessage('')}>{message}</Notice>}
+    <nav className="breadcrumb" aria-label="Breadcrumb">Home <span>›</span> Department workspace <span>›</span> {tab === 'report' ? 'Report' : tab === 'excel' ? 'Excel' : tab === 'visitor' ? 'Visitor entry' : 'Overtime entry'}</nav>
     <div className="tabs">
       <button className={tab === 'entry' ? 'active' : ''} onClick={() => { setTab('entry'); setCalendarMode(false); setVisitorMode(false); setVisitorEmployeeId(''); clearForm(); }}>የትርፍ ሰዓት መመዝገቢያ</button>
       <button className={tab === 'report' ? 'active' : ''} onClick={() => setTab('report')}>ሪፖርት / Report</button>
@@ -186,7 +194,7 @@ export default function DepartmentDashboard({ user, onChangePassword }) {
         <div className="record-details"><div><small>Employee</small><b>{selectedEmployee.name}</b></div><div><small>Salary</small><b>{money(selectedEmployee.salary)} ETB</b></div><div><small>Entry type</small><b>{visitorMode ? 'Visitor overtime' : 'Department overtime'}</b></div></div>
         <h3 className="section-heading">የትርፍ ሰዓት ቀናት / Overtime day counts</h3>
         <OvertimeFields inputs={inputs} onChange={updateInput} salary={selectedEmployee.salary} workMode={visitorMode ? (context?.workMode || 'ONCALL') : (context?.workMode || 'ONCALL')} amharic />
-        <div className="button-row"><Button disabled={busy} onClick={previewEntry}>{busy ? 'Validating…' : 'Preview and validate'}</Button><Button variant="secondary" disabled={busy} onClick={clearForm}>Clear fields</Button>{preview && <Button variant="success" disabled={busy || preview.limit?.exceeds} onClick={submitEntry}>Submit overtime</Button>}</div>
+        <div className="button-row"><Button disabled={busy} onClick={previewEntry}>{busy ? 'Validating…' : 'Preview and validate'}</Button><Button variant="secondary" disabled={busy} onClick={clearForm}>Clear fields</Button></div>
         {preview?.limit && <div className="record-details"><div><small>Projected department hours</small><b>{money(preview.limit.projected)} h</b></div><div><small>Department limit</small><b>{preview.limit.departmentLimit == null ? 'Not applicable to visitor' : `${money(preview.limit.departmentLimit)} h`}</b></div><div><small>Submission validation</small><b>{preview.limit.exceeds ? 'Exceeds limit' : 'Within limit'}</b></div></div>}
         {message && <div ref={entryNoticeRef} className="entry-notice-anchor"><Notice type={messageType} onClose={() => setMessage('')}>{message}</Notice></div>}
         {submitConfirmOpen && preview?.calculation && <Modal title="Confirm overtime submission" onClose={() => !busy && setSubmitConfirmOpen(false)} footer={<><Button variant="secondary" disabled={busy} onClick={() => setSubmitConfirmOpen(false)}>Cancel</Button><Button variant="success" disabled={busy} onClick={finalizeSubmission}>{busy ? 'Submitting…' : 'Confirm and submit'}</Button></>}>
@@ -198,6 +206,7 @@ export default function DepartmentDashboard({ user, onChangePassword }) {
     </Panel>}
 
     {tab === 'report' && <>
+      <AnalyticsPanel role="DEPARTMENT" />
       <div className="stats-grid"><StatCard label="Records in selected month" value={relevantRecords.length} /><StatCard label="Pending" value={pendingCount} /><StatCard label="Rejected" value={rejectedCount} /><StatCard label="Approved payment" value={`${money(relevantRecords.filter((r) => r.status === 'APPROVED').reduce((s, r) => s + Number(r.totalPayment || 0), 0))} ETB`} /></div>
       {relevantRecords.filter((r) => r.adminNotification || r.rejectionReason).length > 0 && <Panel title="Administrator notifications and corrections">{relevantRecords.filter((r) => r.adminNotification || r.rejectionReason).map((r) => <div className="notification-card" key={r.id}><b>{r.employeeName}</b><div>{r.adminNotification || r.rejectionReason}</div><small>{r.adminNotification ? 'Administrator notification' : 'Rejection reason'} · {r.status}</small></div>)}</Panel>}
       <Panel title="የወር ትርፍ ሰዓት ሪፖርት / Department report" actions={pdfDownloadEnabled ? <Button disabled={!pdfReady} onClick={downloadPdf}>Download approved monthly PDF</Button> : null}>
@@ -206,7 +215,9 @@ export default function DepartmentDashboard({ user, onChangePassword }) {
           { key: 'employeeName', label: 'Employee' },
           { key: 'source', label: 'Entry source', render: (r) => r.isVisitor ? `Visitor · ${r.departmentName || 'External department'}` : 'Own department' },
           { key: 'actualHours', label: 'Actual hours', render: (r) => money(r.actualHours) },
-          { key: 'weightedHours', label: 'Weighted hours', render: (r) => money(Number(r.weightedHours || 0) + Number(r.onCallWeightedHours || 0)) },
+          { key: 'weightedHours', label: 'Duty weighted hours', render: (r) => money(r.weightedHours) },
+          ...(context?.workMode === 'ONCALL' ? [{ key: 'onCallWeightedHours', label: 'Weighted on-call hours', render: (r) => money(r.onCallWeightedHours) }] : []),
+          { key: 'totalWeightedHours', label: 'Total weighted hours', render: (r) => money(Number(r.weightedHours || 0) + Number(r.onCallWeightedHours || 0)) },
           { key: 'totalPayment', label: 'Payment (ETB)', render: (r) => money(r.totalPayment) },
           { key: 'submissionCount', label: 'Submissions', render: (r) => `${r.submissionCount}/3` },
           { key: 'status', label: 'Status', render: (r) => <StatusPill status={r.status} /> }

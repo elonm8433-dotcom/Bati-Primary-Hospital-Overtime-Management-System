@@ -9,4 +9,5 @@ const employeeSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 employeeSchema.index({ department: 1, status: 1, fullName: 1 });
+employeeSchema.index({ legacyId: 1, status: 1 });
 export default mongoose.model('Employee', employeeSchema);

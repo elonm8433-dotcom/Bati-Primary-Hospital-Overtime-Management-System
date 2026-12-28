@@ -28,12 +28,20 @@ export function StatCard({ label, value, hint }) {
   return <div className="stat-card"><span>{label}</span><strong>{value ?? '—'}</strong>{hint && <small>{hint}</small>}</div>;
 }
 
-export function DataTable({ columns, rows, empty = 'No records found.' }) {
+export function DataTable({ columns, rows, empty = 'No records found. Adjust your filters or add a record to see it here.' }) {
+  const [visibleKeys, setVisibleKeys] = useState(() => columns.map((column) => column.key));
+  const visibleColumns = columns.filter((column) => visibleKeys.includes(column.key));
   if (!rows?.length) return <div className="empty-state">{empty}</div>;
-  return <div className="table-scroll"><table><thead><tr>{columns.map((col) => <th key={col.key}>{col.label}</th>)}</tr></thead>
-    <tbody>{rows.map((row, index) => <tr key={row.id || row._id || row.recordId || index}>
-      {columns.map((col) => <td key={col.key}>{col.render ? col.render(row) : (row[col.key] ?? '')}</td>)}
-    </tr>)}</tbody></table></div>;
+  return <div className="data-table-wrap">
+    <details className="column-visibility"><summary>Table columns</summary><div className="column-visibility-menu">
+      {columns.map((column) => <label key={column.key}><input type="checkbox" checked={visibleKeys.includes(column.key)} onChange={(event) => setVisibleKeys((old) => event.target.checked ? [...old, column.key] : old.filter((key) => key !== column.key))} /> {column.label}</label>)}
+      <button type="button" onClick={() => setVisibleKeys(columns.map((column) => column.key))}>Show all</button>
+    </div></details>
+    {visibleColumns.length ? <div className="table-scroll"><table><thead><tr>{visibleColumns.map((col) => <th key={col.key}>{col.label}</th>)}</tr></thead>
+      <tbody>{rows.map((row, index) => <tr key={row.id || row._id || row.recordId || index}>
+        {visibleColumns.map((col) => <td key={col.key}>{col.render ? col.render(row) : (row[col.key] ?? '')}</td>)}
+      </tr>)}</tbody></table></div> : <div className="empty-state">All columns are hidden. Select at least one column above.</div>}
+  </div>;
 }
 
 export function Modal({ title, children, onClose, footer }) {
